@@ -26,6 +26,8 @@ Ideas and agreed changes that are not built yet. Collected here so several can b
 
 ## Demo (not for the live site until approved)
 
+**Status: built** on branch `floors-demo` (demo zip with test data sent). Waiting for Kerstin. If approved: merge `floors-demo` into `main` (without `DEMO.md`/`tools/`), then `git pull` + Reload on PythonAnywhere.
+
 - **"Etagen" (floors) with Küchendienst calendar and budget tracker**: build on a separate branch
   `floors-demo`, never on `main`. Deliver as a **zip**: the complete current portal + this feature + made-up
   test data, run locally with `py portal.py` (opens in the browser; `--lan` to show it on a phone).
