@@ -90,6 +90,15 @@ Ideas and agreed changes that are not built yet. Collected here so several can b
   - **Time (decided):** optional time next to the date, e.g. "Mo 1.12. · 20:00" (date can be set without time).
   - **Who changes date/time (decided):** everyone, like notes (good faith).
 
+- **Up to 10 documents (PDF) in "Infos & Regeln".**
+  Today there is exactly one (the Hausordnung PDF; a new upload replaces it).
+  - Up to **10 PDFs**, each with its own **title** (e.g. Hausordnung, Brandschutzordnung, Mülltrennung,
+    WLAN-Anleitung). The existing Hausordnung PDF becomes the first document automatically.
+  - Residents see a list of buttons "<Titel> (PDF) öffnen"; it opens in a new tab as now. Downloading stays
+    indirect via the browser's/phone's own save or share button (decided: no separate download button).
+  - **Admin only:** upload (PDF, up to about 8 MB each), rename, replace the file, delete, move up/down.
+  - Storage: 10 × 8 MB at most = 80 MB of the free plan's 512 MB; fine, but keep the per-file limit.
+
 ## On hold
 
 - **Fahrradverleih (bike rental).** Most likely one or a few house bikes (left behind, managed by Lissy;
