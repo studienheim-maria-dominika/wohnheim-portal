@@ -101,6 +101,13 @@ Ideas and agreed changes that are not built yet. Collected here so several can b
 
 ## On hold
 
+- **"Eintragliste" (sign-up list) as a fourth note type** (next to text, photo, poll). Not decided yet whether
+  it is worth it. Idea: the note asks one question (e.g. "Allergien?", "Wer bringt was mit?", "Teilnehmende"),
+  below it a two-column list Name | Antwort; "+ Eintragen" adds a line (name + answer); the phone remembers
+  your own line so you can change/remove it with one tap; others may still correct (good faith).
+  Instead of a real editable table, which is fiddly on phones. Today the same works with a normal note that
+  everyone edits (e.g. "Nesila: Gluten").
+
 - **Fahrradverleih (bike rental).** Most likely one or a few house bikes (left behind, managed by Lissy;
   fees go to upkeep): page with photo, calendar per bike, request with automatic price, Lissy confirms.
   Idea for later: private bikes with an owner PIN (owner confirms requests). Before building: ask Lissy how many
