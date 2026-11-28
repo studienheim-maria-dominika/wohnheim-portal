@@ -107,6 +107,10 @@ Ideas and agreed changes that are not built yet. Collected here so several can b
   your own line so you can change/remove it with one tap; others may still correct (good faith).
   Instead of a real editable table, which is fiddly on phones. Today the same works with a normal note that
   everyone edits (e.g. "Nesila: Gluten").
+  - **Also for announcements (e.g. Kerstin's room checks):** residents add their own line ("503 – Di ab 17 Uhr")
+    without being able to edit the announcement itself.
+  - **Possible variant: slot list.** Kerstin sets fixed time slots ("Di 17:00", "Di 17:30", …); each slot can be
+    taken by one room only (shows "frei" or the room), so no double bookings, which a poll cannot do.
 
 - **Fahrradverleih (bike rental).** Most likely one or a few house bikes (left behind, managed by Lissy;
   fees go to upkeep): page with photo, calendar per bike, request with automatic price, Lissy confirms.
