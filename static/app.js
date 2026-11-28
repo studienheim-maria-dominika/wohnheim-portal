@@ -197,3 +197,64 @@ window.addEventListener("pageshow", e => {
     }));
   }
 })();
+
+// ---- PDF documents (admin): read the chosen file, then send it ----
+document.querySelectorAll("form.pdf-upload-form").forEach(form => {
+  const file = form.querySelector(".pdf-file");
+  const de = document.documentElement.lang === "de";
+  const send = () => {
+    const f = file.files && file.files[0];
+    if (!f) return;
+    if (f.size > 8 * 1024 * 1024 || !/pdf$/i.test(f.type || f.name)) {
+      alert(de ? "Bitte eine PDF-Datei bis 8 MB wählen." : "Please choose a PDF file up to 8 MB.");
+      file.value = "";
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      form.querySelector(".pdf-b64").value = String(reader.result).split(",")[1] || "";
+      form.querySelector(".pdf-name").value = f.name;
+      form.submit();
+    };
+    reader.readAsDataURL(f);
+  };
+  if (form.classList.contains("auto")) file.addEventListener("change", send);   // "Datei ersetzen": upload right away
+  form.addEventListener("submit", e => { e.preventDefault(); if (form.reportValidity()) send(); });
+});
+
+// ---- Print buttons (e.g. Ablauf, Eintragliste) ----
+document.querySelectorAll(".js-print").forEach(btn => btn.addEventListener("click", () => window.print()));
+
+// ---- Time slots: tap a free box to take/move it, tap a taken box to see who has it ----
+document.querySelectorAll(".slots").forEach(box => {
+  const dialog = box.querySelector(".slot-dialog");
+  const info = box.querySelector(".slot-info");
+  const forgot = box.querySelector(".slot-forgot");
+  if (!dialog) return;
+  const title = dialog.querySelector(".slot-dialog-title");
+  const moveQ = dialog.querySelector(".slot-move-q");
+  const takeBtn = dialog.querySelector(".slot-take-btn");
+  dialog.querySelector(".slot-cancel").addEventListener("click", () => dialog.close());
+  box.addEventListener("click", e => {
+    const cell = e.target.closest("button.slot");
+    if (!cell || !box.contains(cell)) return;
+    if (cell.classList.contains("free")) {
+      dialog.querySelector(".slot-take-id").value = cell.dataset.id;
+      title.textContent = cell.dataset.label;
+      const from = moveQ.dataset.from;
+      moveQ.hidden = !from;
+      if (from) moveQ.textContent = moveQ.dataset.q.replace("{from}", from);
+      takeBtn.textContent = from ? takeBtn.dataset.move : takeBtn.dataset.take;
+      if (dialog.showModal) dialog.showModal(); else dialog.setAttribute("open", "");
+      const room = dialog.querySelector('input[name="room"]');
+      if (room && !room.value) room.focus();
+    } else {
+      info.hidden = false;
+      info.textContent = cell.dataset.info;
+      if (forgot) {
+        forgot.hidden = cell.dataset.own === "1";
+        forgot.querySelector(".slot-forgot-id").value = cell.dataset.id;
+      }
+    }
+  });
+});

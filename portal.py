@@ -349,9 +349,21 @@ booking_cols = {r[1] for r in db.execute("PRAGMA table_info(bookings)")}
 with db:
     if "votes" not in {r[1] for r in db.execute("PRAGMA table_info(announcements)")}:
         db.execute("ALTER TABLE announcements ADD COLUMN votes INTEGER NOT NULL DEFAULT 0")
+    mini_cols = {r[1] for r in db.execute("PRAGMA table_info(mini_activities)")}
+    for col, decl in (("event_date", "TEXT NOT NULL DEFAULT ''"), ("event_time", "TEXT NOT NULL DEFAULT ''"),
+                      ("deleted_at", "INTEGER NOT NULL DEFAULT 0"), ("keep", "INTEGER NOT NULL DEFAULT 0")):
+        if col not in mini_cols:
+            db.execute(f"ALTER TABLE mini_activities ADD COLUMN {col} {decl}")
+    m_cols = {r[1] for r in db.execute("PRAGMA table_info(machines)")}
+    for col in ("owner", "res_owner"):   # anonymous device code of who started / reserved (no names)
+        if col not in m_cols:
+            db.execute(f"ALTER TABLE machines ADD COLUMN {col} TEXT NOT NULL DEFAULT ''")
     for table in ("announcements", "mini_notes"):
-        if "poll" not in {r[1] for r in db.execute(f"PRAGMA table_info({table})")}:
+        cols_t = {r[1] for r in db.execute(f"PRAGMA table_info({table})")}
+        if "poll" not in cols_t:
             db.execute(f"ALTER TABLE {table} ADD COLUMN poll TEXT NOT NULL DEFAULT ''")
+        if "signup" not in cols_t:   # Eintragliste: label of the answer column ('' = no list)
+            db.execute(f"ALTER TABLE {table} ADD COLUMN signup TEXT NOT NULL DEFAULT ''")
     db.executescript("""
     CREATE TABLE IF NOT EXISTS floors (id INTEGER PRIMARY KEY, mini_id INTEGER, pin TEXT NOT NULL DEFAULT '',
         info TEXT NOT NULL DEFAULT '', info_at INTEGER NOT NULL DEFAULT 0);
@@ -360,6 +372,20 @@ with db:
     CREATE TABLE IF NOT EXISTS kd_swaps (id INTEGER PRIMARY KEY AUTOINCREMENT, floor INTEGER NOT NULL, grp INTEGER NOT NULL,
         day TEXT NOT NULL, room TEXT NOT NULL, orig TEXT NOT NULL, label TEXT NOT NULL DEFAULT '');
     CREATE INDEX IF NOT EXISTS kd_swaps_day ON kd_swaps(floor, day);
+    CREATE TABLE IF NOT EXISTS signup_entries (id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, note_id INTEGER NOT NULL,
+        name TEXT NOT NULL, answer TEXT NOT NULL DEFAULT '', owner TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL DEFAULT 0);
+    CREATE TABLE IF NOT EXISTS slot_sets (id INTEGER PRIMARY KEY AUTOINCREMENT, ann_id INTEGER NOT NULL, minutes INTEGER NOT NULL,
+        created_at INTEGER NOT NULL DEFAULT 0);
+    CREATE TABLE IF NOT EXISTS slots (id INTEGER PRIMARY KEY AUTOINCREMENT, set_id INTEGER NOT NULL, day TEXT NOT NULL, start TEXT NOT NULL,
+        room TEXT NOT NULL DEFAULT '', owner TEXT NOT NULL DEFAULT '', done INTEGER NOT NULL DEFAULT 0);
+    CREATE INDEX IF NOT EXISTS slots_set ON slots(set_id, day, start);
+    CREATE TABLE IF NOT EXISTS docs (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, filename TEXT NOT NULL,
+        data BLOB NOT NULL, position INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL DEFAULT 0);
+    CREATE TABLE IF NOT EXISTS anon_msgs (id INTEGER PRIMARY KEY AUTOINCREMENT, body TEXT NOT NULL DEFAULT '',
+        status TEXT NOT NULL DEFAULT 'new', created_at INTEGER NOT NULL, status_at INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS anon_rate (day TEXT NOT NULL, key TEXT NOT NULL, n INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (day, key));
+    CREATE TABLE IF NOT EXISTS section_pins (key TEXT PRIMARY KEY, pin TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS kd_offers (floor INTEGER NOT NULL, day TEXT NOT NULL, room TEXT NOT NULL, PRIMARY KEY (floor, day));
     CREATE TABLE IF NOT EXISTS kd_colors (floor INTEGER NOT NULL, name TEXT NOT NULL, color INTEGER NOT NULL, PRIMARY KEY (floor, name));
     CREATE TABLE IF NOT EXISTS kd_log (id INTEGER PRIMARY KEY AUTOINCREMENT, floor INTEGER NOT NULL, created_at INTEGER NOT NULL,
         summary TEXT NOT NULL, snapshot TEXT NOT NULL);
@@ -1425,6 +1451,36 @@ def parse_poll(raw):
     return json.dumps(opts, ensure_ascii=False)
 
 
+def signup_html(kind, row, t, voter):
+    """Eintragliste: Name | answer, '+ Eintragen', own lines editable with one tap, printable."""
+    label = row["signup"] if "signup" in row.keys() else ""
+    if not label:
+        return ""
+    rows = list(db.execute("SELECT * FROM signup_entries WHERE kind=? AND note_id=? ORDER BY id", (kind, row["id"])))
+    hidden = f'<input type="hidden" name="kind" value="{kind}"><input type="hidden" name="note_id" value="{row["id"]}">'
+
+    def fields(name="", answer=""):
+        return (f'<input name="name" maxlength="40" required value="{esc(name)}" placeholder="{esc(t["su_name"])}" aria-label="{esc(t["su_name"])}">'
+                f'<input name="answer" maxlength="120" value="{esc(answer)}" placeholder="{esc(label)}" aria-label="{esc(label)}">')
+    trs = ""
+    for e in rows:
+        own = bool(voter) and e["owner"] == voter
+        ask = "" if own else f'onsubmit="return confirm({esc(json.dumps(t["su_not_yours"]))})"'
+        edit = (f'<details class="su-edit"><summary aria-label="{esc(t["edit_note_btn"])}" title="{esc(t["edit_note_btn"])}">✎</summary>'
+                + form("signup-save", hidden + f'<input type="hidden" name="id" value="{e["id"]}">' + fields(e["name"], e["answer"])
+                       + button(t["save"], "btn-sm"), extra=ask + ' class="su-form"')
+                + form("signup-delete", hidden + f'<input type="hidden" name="id" value="{e["id"]}">' + button(t["remove"], "btn-secondary btn-sm su-del"),
+                       extra=ask)
+                + "</details>")
+        trs += (f'<tr class="{"mine" if own else ""}"><td>{esc(e["name"])}</td><td>{linkify(e["answer"])}</td><td class="su-tools">{edit}</td></tr>')
+    table = (f'<table class="su-table"><thead><tr><th>{esc(t["su_name"])}</th><th>{esc(label)}</th><th></th></tr></thead>'
+             f'<tbody>{trs}</tbody></table>') if trs else ""
+    add = (f'<details class="su-add"><summary>+ {esc(t["su_add"])}</summary>'
+           + form("signup-save", hidden + fields() + button(t["su_add"], "btn-sm"), extra='class="su-form"') + "</details>")
+    printable = f'<a class="su-print" href="/liste/{kind}/{row["id"]}">{esc(t["su_print"])}</a>' if rows else ""
+    return f'<div class="signup">{table}<div class="su-bar">{add}{printable}</div></div>'
+
+
 def poll_html(kind, row, t, voter, mini_id=None):
     try:
         opts = json.loads(row["poll"] or "[]")
@@ -1609,6 +1665,7 @@ def delete_mini_cascade(mini_id):
     db.execute("DELETE FROM mini_members WHERE mini_id=?", (mini_id,))
     db.execute("DELETE FROM poll_votes WHERE kind IN ('mini','up-mini') AND note_id IN (SELECT id FROM mini_notes WHERE mini_id=?)", (mini_id,))
     db.execute("DELETE FROM note_photos WHERE kind='mini' AND note_id IN (SELECT id FROM mini_notes WHERE mini_id=?)", (mini_id,))
+    db.execute("DELETE FROM signup_entries WHERE kind='mini' AND note_id IN (SELECT id FROM mini_notes WHERE mini_id=?)", (mini_id,))
     db.execute("DELETE FROM mini_notes WHERE mini_id=?", (mini_id,))
     db.execute("DELETE FROM mini_activities WHERE id=?", (mini_id,))
 
@@ -1655,7 +1712,7 @@ def icon_control(kind, label, *, tag="button", attrs="", count=None, pressed=Non
             f'{number}</{tag}>')
 
 
-def note_card(row, t, voted, *, mini_id=None, manage=True, voter=""):
+def note_card(row, t, voted, *, mini_id=None, manage=True, voter="", extra=""):
     mini = mini_id is not None
     prefix = "mini-note" if mini else "announcement"
     key = row["id"]
@@ -1692,11 +1749,11 @@ def note_card(row, t, voted, *, mini_id=None, manage=True, voter=""):
     menu = (f'<details class="note-menu"><summary aria-label="{esc(t["note_actions"])}" title="{esc(t["note_actions"])}">'
             f'<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 12h.01 M12 12h.01 M19 12h.01"/></svg></summary>'
             f'<div class="note-tools">{actions}</div></details>')
-    poll = poll_html("mini" if mini else "ann", row, t, voter, mini_id)
+    poll = poll_html("mini" if mini else "ann", row, t, voter, mini_id) + signup_html("mini" if mini else "ann", row, t, voter)
     return (f'<article class="ann-card{" pinned" if pinned else ""}" id="note-{"mini" if mini else "ann"}-{key}">'
             f'<div class="ann-meta">{badge}<small>{stamp}</small>{tally}</div>'
             f'{menu}{title}' + (f'<p class="ann-body">{linkify(row["body"])}</p>' if (row["body"] or "").strip() else "")
-            + f'{note_photos_html("mini" if mini else "ann", key)}{poll}{editor}</article>')
+            + f'{note_photos_html("mini" if mini else "ann", key)}{poll}{extra}{editor}</article>')
 
 
 def panel(title, body, cls=""):
@@ -1737,6 +1794,17 @@ FIELD_LABELS = {
     "cover_same": ("Choose only days that do not already belong to that room", "Nur Tage wählen, die nicht schon zu diesem Zimmer gehören"),
     "pin": ("PIN: 4 digits", "PIN: 4 Ziffern"),
     "pin_old": ("The current PIN is not correct", "Der bisherige PIN stimmt nicht"),
+    "pin_wrong": ("The PIN is not correct", "Der PIN stimmt nicht"),
+    "event_date": ("Date / time", "Datum / Uhrzeit"),
+    "slots": ("Time slots: days, from/to time and length", "Zeitslots: Tage, Uhrzeit von/bis und Länge"),
+    "slot_room_missing": ("Room number", "Zimmernummer"),
+    "slot_taken": ("This slot was just taken by someone else. Please choose another one",
+                   "Dieser Termin wurde gerade von jemand anderem genommen. Bitte wähle einen anderen"),
+    "slot_room": ("This room already has a slot. Change it from the phone that took it, or ask the administration",
+                  "Dieses Zimmer hat schon einen Termin. Ändere ihn auf dem Handy, mit dem er genommen wurde, oder frag die Verwaltung"),
+    "slot_room_wrong": ("The room number does not match this slot", "Die Zimmernummer passt nicht zu diesem Termin"),
+    "msg_limit": ("Too many messages from this phone today. Please try again tomorrow",
+                  "Heute wurden von diesem Handy schon zu viele Nachrichten gesendet. Bitte morgen noch einmal"),
 }
 
 NAV_ITEMS = [
@@ -1748,11 +1816,12 @@ NAV_ITEMS = [
     ("laundry", "/wasch", "laundry"),
     ("shelf", "/objekte", "shelf"),
     ("floors", "/etagen", "floors_nav"),
+    ("message", "/nachricht", "msg_nav"),
 ]
 SECTION_PREFIXES = (
     ("/regeln", "rules"), ("/gast", "guest"), ("/danke", "guest"), ("/dienste", "duties"),
     ("/aktivitaeten", "activities"), ("/mini", "activities"), ("/wasch", "laundry"),
-    ("/objekte", "shelf"), ("/admin", "admin"), ("/etagen", "floors"),
+    ("/objekte", "shelf"), ("/admin", "admin"), ("/etagen", "floors"), ("/nachricht", "message"),
 )
 TAB_ICONS = {
     "home": "M3 11.5 12 4l9 7.5 M5.5 10v10h13V10 M10 20v-5.5h4V20",
@@ -1763,6 +1832,7 @@ TAB_ICONS = {
     "guest": "M3 19V6 M3 15h18v4 M21 15v-3.5a2.5 2.5 0 0 0-2.5-2.5H11v6 M6.5 12.5a1.8 1.8 0 1 0 0-3.6 1.8 1.8 0 0 0 0 3.6z",
     "duties": "M9 5h11 M9 12h11 M9 19h11 M3.5 5l1.2 1.2L7 4 M3.5 12l1.2 1.2L7 11 M3.5 19l1.2 1.2L7 18",
     "rules": "M4 10v4 M4 10l12-5v14L4 14 M16 9.5a3 3 0 0 1 0 5 M7 14.5l1.2 5h3l-1-4.2",
+    "message": "M4 5h16v11H9l-5 4z M8 9.5h8 M8 12.5h5",
     "floors": "M4 21V4.5h10V21 M14 9h6v12 M2.5 21h19 M7 8h.01 M10.5 8h.01 M7 11.5h.01 M10.5 11.5h.01 M7 15h.01 M10.5 15h.01 M17 13h.01 M17 16.5h.01",
     "admin": "M12 3l7.5 3v5.5c0 4.6-3.2 8.3-7.5 9.5-4.3-1.2-7.5-4.9-7.5-9.5V6z M9.5 12l1.8 1.8 3.4-3.6",
 }
@@ -1802,9 +1872,10 @@ def tab_bar(t, section, show_admin):
             ("duties", "/dienste", "house_duties")]
     if show_admin:
         more.append(("admin", "/admin", "admin_settings"))
+    more.append(("message", "/nachricht", "msg_nav"))
     more.append(("install", "/app", "install_nav"))
     sheet = "".join(_link(url, t[label], key == section) for key, url, label in more)
-    active = " active" if section in ("floors", "rules", "guest", "duties", "admin") else ""
+    active = " active" if section in ("floors", "rules", "guest", "duties", "admin", "message") else ""
     cells += ('<details class="more-menu%s"><summary class="tab tab-more"><svg aria-hidden="true" viewBox="0 0 24 24">'
               '<path d="%s"/></svg><span>%s</span></summary><div class="more-sheet">%s</div></details>'
               % (active, TAB_ICONS["more"], esc(t["tab_more"]), sheet))
@@ -1922,7 +1993,24 @@ def home_dashboard(t, lang, is_admin, myfloor=""):
     else:
         shelf = shelf.replace('class="live-card live-shelf"', 'class="live-card live-shelf wide"', 1)
     kd = kd_home_card(t, lang, myfloor, date.today()) if myfloor else ""
-    return f'<div class="live-grid">{kd}{laundry}{news}{shelf}{guest}</div>'
+    today = date.today()
+    nxt = db.execute("SELECT m.id, m.title, m.event_date, m.event_time FROM mini_activities m JOIN activities a ON m.activity_id = a.id "
+                     "WHERE m.deleted_at = 0 AND m.event_date >= ? ORDER BY m.event_date, CASE WHEN m.event_time = '' THEN '99:99' "
+                     "ELSE m.event_time END LIMIT 1", (today.isoformat(),)).fetchone()
+    next_act = ""
+    if nxt:
+        when = fmt_event(nxt["event_date"], nxt["event_time"], lang, today, t)
+        soon = " attention" if nxt["event_date"] == today.isoformat() else ""
+        next_act = (f'<a class="live-card live-act{soon}" href="/mini/{nxt["id"]}"><h3>{esc(t["ev_next"])}</h3>'
+                    f'<p class="live-big">{esc(nxt["title"])}</p><p class="live-text">📅 {esc(when)}</p></a>')
+    msgs = ""
+    if is_admin:
+        new = db.execute("SELECT COUNT(*) FROM anon_msgs WHERE status='new'").fetchone()[0]
+        if new:
+            label = t["msg_home_one"] if new == 1 else t["msg_home_many"].format(n=new)
+            msgs = (f'<a class="live-card live-msg attention" href="/admin/nachrichten"><h3>{esc(t["msg_inbox"])}</h3>'
+                    f'<p class="live-big">{esc(label)}</p></a>')
+    return f'<div class="live-grid">{msgs}{kd}{next_act}{laundry}{news}{shelf}{guest}</div>'
 
 
 def install_page_html(t):
@@ -2286,6 +2374,173 @@ def kd_range(a, b, lang):
     return f"{a.day}/{a.month}–{b.day}/{b.month}"
 
 
+SECTIONS = ("laundry", "shelf", "activities", "duties")
+SECTION_PATHS = {"laundry": "/wasch", "shelf": "/objekte", "activities": "/aktivitaeten", "duties": "/dienste"}
+SECTION_SETTINGS = {
+    "shelf_intro": "shelf", "post_item_hint": "shelf", "shelf_max_days": "shelf",
+    "laundry_rules": "laundry", "laundry_grace_mins": "laundry",
+    "activities_intro": "activities", "activity_gallery_hint": "activities",
+    "duties_intro": "duties",
+}
+
+
+def ensure_section_pins():
+    """Every coordinator section starts with PIN 1111 (coordinators change it to their own)."""
+    for key in SECTIONS:
+        if not db.execute("SELECT 1 FROM section_pins WHERE key=?", (key,)).fetchone():
+            salt = secrets.token_hex(8)
+            db.execute("INSERT INTO section_pins(key, pin) VALUES (?,?)", (key, f"{salt}.{pin_digest('1111', salt)}"))
+
+
+def section_pin(key):
+    row = db.execute("SELECT pin FROM section_pins WHERE key=?", (key,)).fetchone()
+    return row["pin"] if row else ""
+
+
+def section_pass(key):
+    """Value of the 'this phone unlocked the coordinator tools' cookie; changes whenever the PIN changes."""
+    return hashlib.sha256(("section-ok:" + key + ":" + section_pin(key)).encode()).hexdigest()[:24]
+
+
+def pin_matches(record, pin):
+    salt, _, digest_v = (record or "").partition(".")
+    return bool(record) and hmac.compare_digest(pin_digest(pin, salt), digest_v)
+
+
+MINI_KEEP_DAYS = 3        # a dated mini-activity stays 3 days after its date ("vorbei"), then goes to the bin
+MINI_BIN_SECS = 86400     # coordinators can restore it from the bin for 1 day
+
+
+def mini_cleanup():
+    now = int(time.time())
+    cutoff = (date.today() - timedelta(days=MINI_KEEP_DAYS)).isoformat()
+    db.execute("UPDATE mini_activities SET deleted_at=? WHERE activity_id > 0 AND deleted_at = 0 AND keep = 0 "
+               "AND event_date != '' AND event_date < ?", (now, cutoff))
+    for r in list(db.execute("SELECT id FROM mini_activities WHERE deleted_at > 0 AND deleted_at < ?", (now - MINI_BIN_SECS,))):
+        delete_mini_cascade(r["id"])
+
+
+def fmt_event(d_str, t_str, lang, today, t):
+    """'heute · 20:00', 'morgen', 'Mo 1.12. · 20:00' (empty if no date)."""
+    if not d_str:
+        return ""
+    try:
+        d = date.fromisoformat(d_str)
+    except ValueError:
+        return ""
+    if d == today:
+        txt = t["ev_today"]
+    elif d == today + timedelta(days=1):
+        txt = t["ev_tomorrow"]
+    else:
+        txt = (f"{WEEKDAYS[lang][d.weekday()]} {d.day}.{d.month}." if lang == "de"
+               else f"{WEEKDAYS[lang][d.weekday()]} {d.day}/{d.month}")
+        if d.year != today.year:
+            txt += f"{d.year}" if lang == "de" else f"/{d.year}"
+    return txt + (f" · {t_str}" if t_str else "")
+
+
+def parse_event(data):
+    """Optional date (YYYY-MM-DD) and time (HH:MM) of a mini-activity; a time needs a date."""
+    d = data.get("event_date", [""])[0].strip()
+    tm = data.get("event_time", [""])[0].strip()
+    if d:
+        try:
+            date.fromisoformat(d)
+        except ValueError:
+            raise ValueError("event_date")
+    if tm and not re.fullmatch(r"([01][0-9]|2[0-3]):[0-5][0-9]", tm):
+        raise ValueError("event_date")
+    return (d, tm if d else "")
+
+
+def mini_sorted(rows, view, today):
+    if view == "new":
+        return sorted(rows, key=lambda m: -m["id"])
+    iso = today.isoformat()
+    upcoming = sorted([m for m in rows if m["event_date"] and m["event_date"] >= iso],
+                      key=lambda m: (m["event_date"], m["event_time"] or "99:99"))
+    undated = sorted([m for m in rows if not m["event_date"]], key=lambda m: -m["id"])
+    past = sorted([m for m in rows if m["event_date"] and m["event_date"] < iso], key=lambda m: m["event_date"], reverse=True)
+    return upcoming + undated + past
+
+
+def mini_card_html(m, t, lang, today, category=None):
+    """Card of a mini-activity: photo, title, date ('vorbei' when past), optional category, trash."""
+    when = fmt_event(m["event_date"], m["event_time"], lang, today, t)
+    past = bool(m["event_date"]) and m["event_date"] < today.isoformat()
+    date_html = (f'<p class="mini-when{" past" if past else ""}">📅 {esc(when)}'
+                 + (f' <span class="mini-past">{esc(t["ev_past"])}</span>' if past else "") + "</p>") if when else ""
+    cat_html = f'<p class="item-meta mini-cat">{esc(category)}</p>' if category else ""
+    confirm_rm = esc(json.dumps(t["remove_mini_confirm"]))
+    return (f'<article class="room-card act-card{" is-past" if past else ""}">'
+            f'<img src="/mini-foto/{m["id"]}" alt="{esc(m["title"])}" loading="lazy">'
+            f'<div class="room-card-body">'
+            f'<div class="act-card-text">{cat_html}<h3><a class="card-link" href="/mini/{m["id"]}">{esc(m["title"])}</a></h3>{date_html}</div>'
+            f'<div class="act-card-actions">'
+            + form("remove-mini-activity",
+                   f'<input type="hidden" name="id" value="{m["id"]}"><input type="hidden" name="activity_id" value="{m["activity_id"]}">'
+                   + icon_control("trash", t["remove"]), extra=f'onsubmit="return confirm({confirm_rm})"')
+            + "</div></div></article>")
+
+
+def mini_view_bar(t, base, view, with_cat):
+    opts = ([("cat", t["view_by_cat"])] if with_cat else []) + [("soon", t["view_soon"]), ("new", t["view_new"])]
+    return '<div class="booking-sort-bar mini-views">' + "".join(
+        f'<a class="sort-pill{" active" if k == view else ""}" href="{base}?view={k}">{esc(label)}</a>' for k, label in opts) + "</div>"
+
+
+DOCS_MAX = 10
+
+
+def pdf_from_form(data):
+    raw = data.get("pdf_b64", [""])[0]
+    if not raw or len(raw) > 11500000:
+        raise ValueError("filename")
+    try:
+        pdf = base64.b64decode(raw, validate=True)
+    except ValueError:
+        raise ValueError("filename")
+    if not pdf.startswith(b"%PDF-"):
+        raise ValueError("filename")
+    name = (data.get("filename", [""])[0].strip() or "Dokument.pdf")[:140]
+    return name, pdf
+
+
+ANON_PER_DAY = 5          # messages one phone (and one internet address) may send per day
+ANON_READ_KEEP = 86400   # "Gelesen" is only a safety net: 1 day
+ANON_TODO_KEEP = 90 * 86400
+
+
+def anon_purge():
+    """Read messages disappear after 1 day, to-do items after 3 months (with their photos)."""
+    now = int(time.time())
+    old = [r[0] for r in db.execute(
+        "SELECT id FROM anon_msgs WHERE (status='read' AND status_at < ?) OR (status='todo' AND status_at < ?)",
+        (now - ANON_READ_KEEP, now - ANON_TODO_KEEP))]
+    for i in old:
+        anon_delete(i)
+
+
+def anon_delete(msg_id):
+    db.execute("DELETE FROM note_photos WHERE kind='msg' AND note_id=?", (msg_id,))
+    db.execute("DELETE FROM anon_msgs WHERE id=?", (msg_id,))
+
+
+def anon_rate_ok(keys):
+    """Daily limit per phone / internet address. Stored as one-way hashes, never linked to a message."""
+    day = date.today().isoformat()
+    db.execute("DELETE FROM anon_rate WHERE day < ?", (day,))
+    hashed = [hashlib.sha256((day + ":" + k).encode()).hexdigest() for k in keys if k]
+    for h in hashed:
+        row = db.execute("SELECT n FROM anon_rate WHERE day=? AND key=?", (day, h)).fetchone()
+        if row and row["n"] >= ANON_PER_DAY:
+            return False
+    for h in hashed:
+        db.execute("INSERT INTO anon_rate(day, key, n) VALUES (?,?,1) ON CONFLICT(day, key) DO UPDATE SET n = n + 1", (day, h))
+    return True
+
+
 def ensure_floors():
     """Create the four floors (and a hidden budget tracker for each) the first time."""
     for f in FLOORS:
@@ -2355,6 +2610,18 @@ def kd_overrides(f, first_day=None, last_day=None):
         sql += " AND day <= ?"
         args.append(last_day.isoformat())
     return {r["day"]: r for r in db.execute(sql, args)}
+
+
+def kd_offers(f, plans, overrides, first_day, last_day, today):
+    """Days on which the room on duty offers to swap ("Tausch angeboten"). An offer only counts while the day is
+    not past and still belongs to the room that offered it."""
+    out = set()
+    for r in db.execute("SELECT day, room FROM kd_offers WHERE floor=? AND day >= ? AND day <= ?",
+                        (f, max(first_day, today).isoformat(), last_day.isoformat())):
+        d = date.fromisoformat(r["day"])
+        if kd_norm(kd_room_on(plans, overrides, d) or "") == kd_norm(r["room"]):
+            out.add(r["day"])
+    return out
 
 
 def kd_room_on(plans, overrides, d):
@@ -2435,7 +2702,7 @@ def kd_log(f, summary):
     """Remember how the floor's calendar looked before this change, so it can be undone."""
     db.execute("INSERT INTO kd_log(floor, created_at, summary, snapshot) VALUES (?,?,?,?)",
                (f, int(time.time()), summary[:300], kd_snapshot(f)))
-    db.execute("DELETE FROM kd_log WHERE floor=? AND id NOT IN (SELECT id FROM kd_log WHERE floor=? ORDER BY id DESC LIMIT 30)", (f, f))
+    db.execute("DELETE FROM kd_log WHERE floor=? AND id NOT IN (SELECT id FROM kd_log WHERE floor=? ORDER BY id DESC LIMIT 5)", (f, f))
 
 
 def kd_undo(f):
@@ -2481,7 +2748,8 @@ def kd_status(f, room, today):
     return plans, overrides, now_room, mine
 
 
-def kd_cell(d, room, prev_room, hues, *, outside=False, today=None, mine_key="", first_visible=False, pick=False, lang="de"):
+def kd_cell(d, room, prev_room, hues, *, outside=False, today=None, mine_key="", first_visible=False, pick=False, lang="de",
+            offered=False):
     cls = ["kd-day"]
     style = ""
     tag = ""
@@ -2499,6 +2767,9 @@ def kd_cell(d, room, prev_room, hues, *, outside=False, today=None, mine_key="",
         cls.append("today")
     num_txt = (f"{d.day}.{d.month}." if lang == "de" else f"{d.day}/{d.month}") if (pick and (d.day == 1 or first_visible)) else str(d.day)
     num = f'<span class="kd-num">{num_txt}</span>'
+    if offered:
+        num += '<span class="kd-offer" aria-hidden="true"></span>'
+        cls.append("offered")
     if pick:
         past = today and d < today
         label_txt = f"{kd_short(d, lang)} {room or ''}".strip()
@@ -2515,6 +2786,7 @@ def kd_month_html(f, year, month, lang, my_room, today):
     last = (date(year + (month == 12), month % 12 + 1, 1) - timedelta(days=1))
     grid_start, grid_end = monday_of(first), monday_of(last) + timedelta(days=6)
     overrides = kd_overrides(f, grid_start - timedelta(days=1), grid_end)
+    offered = kd_offers(f, plans, overrides, grid_start, grid_end, today)
     head = "".join(f"<span>{w}</span>" for w in WEEKDAYS[lang])
     cells, prev = "", kd_room_on(plans, overrides, grid_start - timedelta(days=1))
     d = grid_start
@@ -2525,10 +2797,11 @@ def kd_month_html(f, year, month, lang, my_room, today):
         if d.month == month:
             kd_seen(seen, room)
         cells += kd_cell(d, room, prev, hues, outside=d.month != month, today=today, mine_key=mine_key,
-                         first_visible=(d == first), lang=lang)
+                         first_visible=(d == first), lang=lang, offered=d.isoformat() in offered)
         prev = room
         d += timedelta(days=1)
-    return f'<div class="kd-cal"><div class="kd-head">{head}</div><div class="kd-grid">{cells}</div></div>' + kd_legend_html(f, seen)
+    return (f'<div class="kd-cal"><div class="kd-head">{head}</div><div class="kd-grid">{cells}</div></div>'
+            + kd_legend_html(f, seen, lang if offered else None))
 
 
 def kd_pick_html(f, lang, today, weeks):
@@ -2538,6 +2811,7 @@ def kd_pick_html(f, lang, today, weeks):
     start = monday_of(today)
     end = start + timedelta(days=7 * weeks - 1)
     overrides = kd_overrides(f, start - timedelta(days=1), end)
+    offered = kd_offers(f, plans, overrides, start, end, today)
     head = "".join(f"<span>{w}</span>" for w in WEEKDAYS[lang])
     rows, prev = "", kd_room_on(plans, overrides, start - timedelta(days=1))
     seen = []
@@ -2549,19 +2823,22 @@ def kd_pick_html(f, lang, today, weeks):
             room = kd_room_on(plans, overrides, d)
             if d >= today:
                 kd_seen(seen, room)
-            row += kd_cell(d, room, prev, hues, today=today, first_visible=(w == 0 and i == 0), pick=True, lang=lang)
+            row += kd_cell(d, room, prev, hues, today=today, first_visible=(w == 0 and i == 0), pick=True, lang=lang,
+                           offered=d.isoformat() in offered)
             prev = room
         rows += row
-    return f'<div class="kd-cal kd-pick"><div class="kd-head">{head}</div><div class="kd-grid">{rows}</div></div>' + kd_legend_html(f, seen)
+    return (f'<div class="kd-cal kd-pick"><div class="kd-head">{head}</div><div class="kd-grid">{rows}</div></div>'
+            + kd_legend_html(f, seen, lang if offered else None))
 
 
-def kd_legend_html(f, rooms):
+def kd_legend_html(f, rooms, offer_lang=None):
     """Colour key for the rooms that appear in the days shown (in their order of appearance)."""
     if not rooms:
         return ""
     hues = kd_hues(f)
+    offer = (f'<span class="kd-legend-offer"><b></b>{esc(TEXT[offer_lang]["kd_offered"])}</span>' if offer_lang else "")
     return '<div class="kd-legend">' + "".join(
-        f'<span style="--h:{kd_hue(hues, n)}"><i></i>{esc(n)}</span>' for n in rooms) + "</div>"
+        f'<span style="--h:{kd_hue(hues, n)}"><i></i>{esc(n)}</span>' for n in rooms) + offer + "</div>"
 
 
 def kd_seen(seen, room):
@@ -2592,6 +2869,159 @@ def kd_home_card(t, lang, cookie_value, today):
         extra = f'<p class="live-text">{esc(t["kd_you_soon"].format(when=kd_short(mine[0], lang)))}</p>'
     return (f'<a class="live-card live-kd{attention}" href="/etagen/{f}"><h3>{esc(t["kd_home_title"].format(floor=f))}</h3>'
             f'<p class="live-big">{esc(big)}</p>{extra}</a>')
+
+
+# =========================================================
+# TIME SLOTS in announcements (e.g. room checks)
+# =========================================================
+SLOT_LENGTHS = (5, 10, 15)
+SLOT_MAX = 1000
+
+
+def slots_create(ann_id, data):
+    """Generate the slots chosen in the announcement form: up to 3 days, a time span and a slot length."""
+    days = []
+    for raw in data.get("slot_day", []):
+        raw = raw.strip()
+        if raw:
+            try:
+                days.append(date.fromisoformat(raw))
+            except ValueError:
+                raise ValueError("slots")
+    if not days:
+        return
+    try:
+        minutes = int(data.get("slot_len", ["5"])[0])
+        h1, m1 = (int(x) for x in data.get("slot_from", [""])[0].split(":"))
+        h2, m2 = (int(x) for x in data.get("slot_to", [""])[0].split(":"))
+    except ValueError:
+        raise ValueError("slots")
+    start, end = h1 * 60 + m1, h2 * 60 + m2
+    if minutes not in SLOT_LENGTHS or not 0 <= start < end <= 24 * 60:
+        raise ValueError("slots")
+    days = sorted(set(days))
+    starts = list(range(start, end - minutes + 1, minutes))
+    if not starts or len(starts) * len(days) > SLOT_MAX:
+        raise ValueError("slots")
+    cur = db.execute("INSERT INTO slot_sets(ann_id, minutes, created_at) VALUES (?,?,?)", (ann_id, minutes, int(time.time())))
+    for d in days:
+        for st in starts:
+            db.execute("INSERT INTO slots(set_id, day, start) VALUES (?,?,?)", (cur.lastrowid, d.isoformat(), f"{st // 60:02d}:{st % 60:02d}"))
+
+
+def slots_delete_for(ann_id):
+    for r in list(db.execute("SELECT id FROM slot_sets WHERE ann_id=?", (ann_id,))):
+        db.execute("DELETE FROM slots WHERE set_id=?", (r["id"],))
+        db.execute("DELETE FROM slot_sets WHERE id=?", (r["id"],))
+
+
+def slot_day_label(d, lang):
+    return f"{WEEKDAYS[lang][d.weekday()]} {d.day}.{d.month}." if lang == "de" else f"{WEEKDAYS[lang][d.weekday()]} {d.day}/{d.month}"
+
+
+def slot_day_full(d, lang):
+    return (f"{WEEKDAYS[lang][d.weekday()]} {d.day:02d}.{d.month:02d}.{d.year}" if lang == "de"
+            else f"{WEEKDAYS[lang][d.weekday()]} {d.day:02d}/{d.month:02d}/{d.year}")
+
+
+def slot_end(start, minutes):
+    h, m = (int(x) for x in start.split(":"))
+    total = h * 60 + m + minutes
+    return f"{total // 60 % 24:02d}:{total % 60:02d}"
+
+
+def slot_is_past(day_iso, start, minutes, now):
+    end_h, end_m = (int(x) for x in slot_end(start, minutes).split(":"))
+    if day_iso < now.date().isoformat():
+        return True
+    return day_iso == now.date().isoformat() and (end_h * 60 + end_m) <= now.hour * 60 + now.minute and end_h * 60 + end_m != 0
+
+
+def slots_html(ann_id, t, lang, voter, room_hint, is_admin):
+    """Grid per day (tabs): one row per hour, one column per slot; own slot highlighted."""
+    sset = db.execute("SELECT * FROM slot_sets WHERE ann_id=?", (ann_id,)).fetchone()
+    if not sset:
+        return ""
+    now = datetime.now()
+    mins = sset["minutes"]
+    rows = list(db.execute("SELECT * FROM slots WHERE set_id=? ORDER BY day, start", (sset["id"],)))
+    mine = next((r for r in rows if voter and r["owner"] == voter), None)
+    by_day = {}
+    for r in rows:
+        by_day.setdefault(r["day"], []).append(r)
+    days = [d for d in by_day if not all(slot_is_past(d, r["start"], mins, now) for r in by_day[d])]
+    sid = sset["id"]
+    out = f'<div class="slots" data-set="{sid}">'
+    if mine:
+        d = date.fromisoformat(mine["day"])
+        out += (f'<div class="slot-mine-bar">✓ {esc(t["slot_yours"])}: <strong>{esc(slot_day_label(d, lang))} · {mine["start"]}'
+                f' ({esc(mine["room"])})</strong>'
+                + form("slot-free", f'<input type="hidden" name="id" value="{mine["id"]}">' + button(t["slot_free_btn"], "btn-secondary btn-sm"),
+                       extra=f'onsubmit="return confirm({esc(json.dumps(t["slot_free_confirm"]))})"') + "</div>")
+    if not days:
+        out += f'<p class="kd-empty">{esc(t["slot_over"])}</p>'
+    cols = 60 // mins
+    out += '<div class="slot-tabs">'
+    for i, day_iso in enumerate(days):
+        d = date.fromisoformat(day_iso)
+        out += (f'<input type="radio" name="slotday-{sid}" id="slotday-{sid}-{i}" class="slot-tab-input"{" checked" if i == 0 else ""}>'
+                f'<label for="slotday-{sid}-{i}" class="slot-tab">{esc(slot_day_label(d, lang))}</label>')
+    out += '</div><div class="slot-days">'
+    for i, day_iso in enumerate(days):
+        d = date.fromisoformat(day_iso)
+        cells = {r["start"]: r for r in by_day[day_iso]}
+        hours = sorted({int(r["start"][:2]) for r in by_day[day_iso]})
+        head = '<span></span>' + "".join(f"<span>{c * mins:02d}</span>" for c in range(cols))
+        grid = ""
+        for h in hours:
+            row_cells = ""
+            any_open = False
+            for c in range(cols):
+                key = f"{h:02d}:{c * mins:02d}"
+                r = cells.get(key)
+                if not r or slot_is_past(day_iso, key, mins, now):
+                    row_cells += '<span class="slot none"></span>'
+                    continue
+                any_open = True
+                label = f"{slot_day_label(d, lang)} · {key}–{slot_end(key, mins)}"
+                if r["room"]:
+                    own = voter and r["owner"] == voter
+                    row_cells += (f'<button type="button" class="slot {"mine" if own else "taken"}" data-id="{r["id"]}" '
+                                  f'data-info="{esc(key)} · {esc(r["room"])}" data-own="{1 if own else 0}" '
+                                  f'aria-label="{esc(label)}: {esc(r["room"])}">{"✓" if own else ""}</button>')
+                else:
+                    row_cells += (f'<button type="button" class="slot free" data-id="{r["id"]}" data-label="{esc(label)}" '
+                                  f'aria-label="{esc(label)}: {esc(t["slot_free_word"])}"></button>')
+            if any_open:
+                grid += f'<span class="slot-hour">{h} {esc(t["slot_oclock"])}</span>{row_cells}'
+        out += (f'<div class="slot-day" data-tab="slotday-{sid}-{i}"><div class="slot-grid" style="--cols:{cols}">'
+                f'<div class="slot-head">{head}</div><div class="slot-body">{grid}</div></div></div>')
+    out += "</div>"
+    # dialog to take/move a slot + info line for taken slots
+    out += (f'<p class="slot-info" hidden></p>'
+            + form("slot-free", '<input type="hidden" name="id" class="slot-forgot-id">'
+                   f'<label>{esc(t["slot_forgot_label"])}<input name="room" maxlength="12" required></label>'
+                   + button(t["slot_free_btn"], "btn-secondary btn-sm"), extra='class="slot-forgot" hidden')
+            + f'<dialog class="slot-dialog"><form method="post" action="/slot-take">'
+            f'<input type="hidden" name="id" class="slot-take-id"><p class="slot-dialog-title"></p>'
+            f'<p class="slot-move-q" hidden data-q="{esc(t["slot_move_q"])}" data-from="{esc(mine["start"] if mine else "")}"></p>'
+            f'<label>{esc(t["slot_room_label"])}<input name="room" maxlength="12" required value="{esc(mine["room"] if mine else room_hint)}" autocomplete="off"></label>'
+            f'<div class="admin-btn-row"><button class="slot-take-btn" data-take="{esc(t["slot_take_btn"])}" data-move="{esc(t["slot_move_btn"])}">{esc(t["slot_take_btn"])}</button>'
+            f'<button type="button" class="btn-secondary slot-cancel">{esc(t["close_modal"])}</button></div></form></dialog>')
+    if is_admin:
+        out += f'<p class="slot-admin"><a class="btn-secondary btn-sm" href="/ablauf/{sid}">{esc(t["slot_ablauf"])}</a></p>'
+    return out + "</div>"
+
+
+def slot_rooms_known():
+    """Room names from the floors' current kitchen-duty plans (for 'Zimmer ohne Termin')."""
+    names = {}
+    monday = monday_of(date.today())
+    for f in FLOORS:
+        p = kd_plan_at(kd_plans(f), monday)
+        for n in (p["names"] if p else []):
+            names.setdefault(kd_norm(n), n)
+    return names
 
 
 FLOOR_TEXT = {
@@ -2634,6 +3064,106 @@ FLOOR_TEXT = {
         "kd_settings": "Floor settings",
         "kd_pin_label": "PIN for this floor (4 digits, leave empty for no PIN)",
         "kd_pin_save": "Save PIN",
+        "msg_nav": "Anonymous message",
+        "su_create_label": "Sign-up list (optional): what should people enter?",
+        "su_create_ph": "e.g. Allergy, What I bring, Room + time",
+        "su_create_hint": "Adds a list Name | your column below the post. Everyone adds their own line.",
+        "su_name": "Name",
+        "su_add": "Add yourself",
+        "su_print": "Print list",
+        "su_back": "← Back to the post",
+        "su_not_yours": "This is not your line. Change it anyway?",
+        "slot_create": "Add time slots (e.g. room check)",
+        "slot_create_hint": "Residents pick one slot per room in a compact grid. Leave the days empty for no slots.",
+        "slot_day_n": "Day {n}",
+        "slot_from": "From",
+        "slot_to": "To",
+        "slot_len": "Slot length",
+        "slot_yours": "Your slot",
+        "slot_free_btn": "Free slot",
+        "slot_free_confirm": "Really free this slot?",
+        "slot_over": "All slots are over.",
+        "slot_oclock": "h",
+        "slot_free_word": "free",
+        "slot_forgot_label": "Is this your slot? Enter your room number to free it",
+        "slot_move_q": "Move your slot from {from} to this time?",
+        "slot_room_label": "Room",
+        "slot_take_btn": "Take slot",
+        "slot_move_btn": "Move slot",
+        "slot_ablauf": "Schedule (taken slots)",
+        "slot_back": "← Back to the announcement",
+        "slot_count": "slots taken",
+        "slot_print": "Print",
+        "slot_excel": "Download as Excel",
+        "slot_done_hint": "Tap a line to mark it as done (only visible to you).",
+        "slot_none_taken": "No slots taken yet.",
+        "slot_col_time": "Time",
+        "slot_col_room": "Room",
+        "slot_col_notes": "Notes",
+        "slot_missing": "Rooms without a slot:",
+        "doc_heading": "Documents",
+        "doc_manage": "Manage documents",
+        "doc_title_label": "Title",
+        "doc_title_ph": "e.g. Fire safety rules",
+        "doc_replace": "Replace file",
+        "doc_delete_confirm": "Delete this document?",
+        "doc_full": "10 documents is the maximum. Delete one to add another.",
+        "ev_date_label": "Date (optional)",
+        "ev_time_label": "Time (optional)",
+        "ev_today": "today",
+        "ev_tomorrow": "tomorrow",
+        "ev_past": "over",
+        "ev_next": "Next activity",
+        "ev_none": "No date yet",
+        "ev_add": "add date",
+        "ev_change": "change",
+        "ev_clear": "Remove date",
+        "ev_autodelete_hint": "3 days after the date this mini-activity is removed automatically (coordinators can restore it for 1 day).",
+        "view_by_cat": "By activity",
+        "view_soon": "Next date",
+        "view_new": "Latest added",
+        "bin_title": "Bin",
+        "bin_hint": "Mini-activities removed automatically 3 days after their date. They can be restored for 1 day, then they are gone for good.",
+        "bin_restore": "Restore",
+        "msg_tile": "Message to the administration",
+        "msg_title": "Anonymous message to the administration",
+        "msg_intro": "Something bothering you, or an idea you would rather not say in person? Write to the administration anonymously.",
+        "msg_p1": "No name and no room number are sent, and nothing about your phone is stored with the message.",
+        "msg_p2": "Photos are cleaned on your phone before sending (hidden data such as location is removed).",
+        "msg_p3": "There is no reply, so nobody can trace it back. Changes simply happen.",
+        "msg_text_label": "Your message",
+        "msg_text_ph": "What would you like to tell the administration?",
+        "msg_send": "Send anonymously",
+        "msg_sent_title": "Thank you!",
+        "msg_sent_text": "Your message has arrived anonymously.",
+        "msg_another": "Write another message",
+        "msg_inbox": "Messages",
+        "msg_f_new": "New",
+        "msg_f_todo": "To-do",
+        "msg_f_read": "Read",
+        "msg_to_todo": "To-do",
+        "msg_to_read": "Read",
+        "msg_done": "Done",
+        "msg_delete_confirm": "Delete this message?",
+        "msg_todo_hint": "To-do items disappear automatically after 3 months.",
+        "msg_read_hint": "Read messages stay here for 1 day only (in case “Read” was tapped by mistake), then they are deleted.",
+        "msg_empty": "No messages here.",
+        "msg_back_admin": "← Back to administration",
+        "msg_home_one": "1 new message",
+        "msg_home_many": "{n} new messages",
+        "m_your_laundry": "your laundry",
+        "m_your_reservation": "your reservation",
+        "m_not_yours_end": "This is not your booking. End it anyway?",
+        "m_not_yours_unreserve": "This is not your reservation. Cancel it anyway?",
+        "m_not_yours_start": "Reserved until {time} for someone else. Start anyway?",
+        "sec_unlock": "Unlock coordination",
+        "sec_unlock_hint": "Coordinator tools of this section (e.g. editing texts and settings) need the section PIN. This phone remembers it.",
+        "sec_unlocked": "Coordination unlocked · change PIN",
+        "sec_new_pin": "New PIN (4 digits)",
+        "sec_lock_again": "Lock again on this phone",
+        "sec_admin_title": "Section PINs (coordinators)",
+        "sec_admin_hint": "Each section's coordinator tools need its PIN (start: 1111). Here you can set a new PIN without the old one, e.g. for new coordinators or a forgotten PIN.",
+        "sec_names": {"laundry": "Washing machines", "shelf": "Exchange shelf", "activities": "Activities", "duties": "House duties"},
         "kd_pin_old": "Current PIN",
         "kd_pin_admin_hint": "As administration you can set a new PIN without the current one (e.g. if it was forgotten).",
         "kd_pin_on": "This floor is protected with a PIN.",
@@ -2673,6 +3203,10 @@ FLOOR_TEXT = {
         "kd_cover_label": "Or: these days are taken over by",
         "kd_cover_btn": "Take over",
         "kd_more_weeks": "Show more weeks",
+        "kd_offered": "Swap offered",
+        "kd_offer_hint": "Can't do some of your days? Select them and offer them for a swap: they get a yellow dot, so others can ask you.",
+        "kd_offer_btn": "Offer to swap",
+        "kd_unoffer_btn": "Withdraw offer",
         "kd_swap_need_two": "For a swap, choose days of exactly two different rooms.",
         "kd_cover_same": "Choose days that do not already belong to that room.",
         "kd_log_plan": "New rota from {when}: {chain}",
@@ -2720,6 +3254,106 @@ FLOOR_TEXT = {
         "kd_settings": "Einstellungen der Etage",
         "kd_pin_label": "PIN für diese Etage (4 Ziffern, leer lassen für keinen PIN)",
         "kd_pin_save": "PIN speichern",
+        "msg_nav": "Anonyme Nachricht",
+        "su_create_label": "Eintragliste (optional): Was sollen die Leute eintragen?",
+        "su_create_ph": "z. B. Allergie, Ich bringe mit, Zimmer + Uhrzeit",
+        "su_create_hint": "Fügt unter dem Beitrag eine Liste Name | deine Spalte hinzu. Alle tragen ihre eigene Zeile ein.",
+        "su_name": "Name",
+        "su_add": "Eintragen",
+        "su_print": "Liste drucken",
+        "su_back": "← Zurück zum Beitrag",
+        "su_not_yours": "Das ist nicht deine Zeile. Trotzdem ändern?",
+        "slot_create": "Zeitslots hinzufügen (z. B. Zimmerkontrolle)",
+        "slot_create_hint": "Bewohnerinnen wählen in einem kompakten Raster einen Termin pro Zimmer. Tage leer lassen für keine Zeitslots.",
+        "slot_day_n": "Tag {n}",
+        "slot_from": "Von",
+        "slot_to": "Bis",
+        "slot_len": "Länge pro Termin",
+        "slot_yours": "Dein Termin",
+        "slot_free_btn": "Freigeben",
+        "slot_free_confirm": "Termin wirklich freigeben?",
+        "slot_over": "Alle Termine sind vorbei.",
+        "slot_oclock": "Uhr",
+        "slot_free_word": "frei",
+        "slot_forgot_label": "Ist das dein Termin? Zum Freigeben Zimmernummer eingeben",
+        "slot_move_q": "Termin von {from} auf diese Zeit verschieben?",
+        "slot_room_label": "Zimmer",
+        "slot_take_btn": "Termin nehmen",
+        "slot_move_btn": "Verschieben",
+        "slot_ablauf": "Ablauf (vergebene Termine)",
+        "slot_back": "← Zurück zur Ankündigung",
+        "slot_count": "Termine vergeben",
+        "slot_print": "Drucken",
+        "slot_excel": "Als Excel herunterladen",
+        "slot_done_hint": "Tippe eine Zeile an, um sie als erledigt zu markieren (nur für dich sichtbar).",
+        "slot_none_taken": "Noch keine Termine vergeben.",
+        "slot_col_time": "Uhrzeit",
+        "slot_col_room": "Zimmer",
+        "slot_col_notes": "Notizen",
+        "slot_missing": "Zimmer ohne Termin:",
+        "doc_heading": "Dokumente",
+        "doc_manage": "Dokumente verwalten",
+        "doc_title_label": "Titel",
+        "doc_title_ph": "z. B. Brandschutzordnung",
+        "doc_replace": "Datei ersetzen",
+        "doc_delete_confirm": "Dieses Dokument löschen?",
+        "doc_full": "10 Dokumente sind das Maximum. Lösche eines, um ein neues hinzuzufügen.",
+        "ev_date_label": "Datum (optional)",
+        "ev_time_label": "Uhrzeit (optional)",
+        "ev_today": "heute",
+        "ev_tomorrow": "morgen",
+        "ev_past": "vorbei",
+        "ev_next": "Nächste Aktivität",
+        "ev_none": "Noch kein Datum",
+        "ev_add": "Datum eintragen",
+        "ev_change": "ändern",
+        "ev_clear": "Datum entfernen",
+        "ev_autodelete_hint": "3 Tage nach dem Datum wird diese Mini-Aktivität automatisch entfernt (Koordination kann sie 1 Tag lang wiederherstellen).",
+        "view_by_cat": "Nach Aktivität",
+        "view_soon": "Nächster Termin",
+        "view_new": "Zuletzt hinzugefügt",
+        "bin_title": "Papierkorb",
+        "bin_hint": "Mini-Aktivitäten, die 3 Tage nach ihrem Datum automatisch entfernt wurden. Sie können 1 Tag lang wiederhergestellt werden, danach sind sie endgültig weg.",
+        "bin_restore": "Wiederherstellen",
+        "msg_tile": "Nachricht an die Verwaltung",
+        "msg_title": "Anonyme Nachricht an die Verwaltung",
+        "msg_intro": "Stört dich etwas, oder hast du eine Idee, die du lieber nicht persönlich sagen möchtest? Schreib der Verwaltung anonym.",
+        "msg_p1": "Es werden weder Name noch Zimmernummer gesendet, und nichts über dein Handy wird mit der Nachricht gespeichert.",
+        "msg_p2": "Fotos werden vor dem Senden auf deinem Handy bereinigt (versteckte Daten wie der Standort werden entfernt).",
+        "msg_p3": "Es gibt keine Antwort, damit nichts zurückverfolgt werden kann. Änderungen passieren einfach.",
+        "msg_text_label": "Deine Nachricht",
+        "msg_text_ph": "Was möchtest du der Verwaltung mitteilen?",
+        "msg_send": "Anonym senden",
+        "msg_sent_title": "Danke!",
+        "msg_sent_text": "Deine Nachricht ist anonym angekommen.",
+        "msg_another": "Noch eine Nachricht schreiben",
+        "msg_inbox": "Nachrichten",
+        "msg_f_new": "Neu",
+        "msg_f_todo": "To-do",
+        "msg_f_read": "Gelesen",
+        "msg_to_todo": "To-do",
+        "msg_to_read": "Gelesen",
+        "msg_done": "Erledigt",
+        "msg_delete_confirm": "Diese Nachricht löschen?",
+        "msg_todo_hint": "To-do-Einträge verschwinden automatisch nach 3 Monaten.",
+        "msg_read_hint": "Gelesene Nachrichten bleiben nur 1 Tag hier (falls „Gelesen“ versehentlich getippt wurde), dann werden sie gelöscht.",
+        "msg_empty": "Hier sind keine Nachrichten.",
+        "msg_back_admin": "← Zurück zur Verwaltung",
+        "msg_home_one": "1 neue Nachricht",
+        "msg_home_many": "{n} neue Nachrichten",
+        "m_your_laundry": "deine Wäsche",
+        "m_your_reservation": "deine Reservierung",
+        "m_not_yours_end": "Das ist nicht deine Buchung. Trotzdem beenden?",
+        "m_not_yours_unreserve": "Das ist nicht deine Reservierung. Trotzdem stornieren?",
+        "m_not_yours_start": "Bis {time} für jemand anderen reserviert. Trotzdem starten?",
+        "sec_unlock": "Koordination freischalten",
+        "sec_unlock_hint": "Die Koordinations-Werkzeuge dieses Bereichs (z. B. Texte und Einstellungen bearbeiten) brauchen den Bereichs-PIN. Dieses Handy merkt ihn sich.",
+        "sec_unlocked": "Koordination freigeschaltet · PIN ändern",
+        "sec_new_pin": "Neuer PIN (4 Ziffern)",
+        "sec_lock_again": "Auf diesem Handy wieder sperren",
+        "sec_admin_title": "Bereichs-PINs (Koordination)",
+        "sec_admin_hint": "Die Koordinations-Werkzeuge jedes Bereichs brauchen dessen PIN (Start: 1111). Hier kannst du einen neuen PIN ohne den alten festlegen, z. B. für neue Koordinatorinnen oder einen vergessenen PIN.",
+        "sec_names": {"laundry": "Waschmaschinen", "shelf": "Tauschschrank", "activities": "Aktivitäten", "duties": "Hausdienste"},
         "kd_pin_old": "Bisheriger PIN",
         "kd_pin_admin_hint": "Als Verwaltung kannst du einen neuen PIN ohne den bisherigen festlegen (z. B. wenn er vergessen wurde).",
         "kd_pin_on": "Diese Etage ist mit einem PIN geschützt.",
@@ -2759,6 +3393,10 @@ FLOOR_TEXT = {
         "kd_cover_label": "Oder: Diese Tage übernimmt",
         "kd_cover_btn": "Übernehmen",
         "kd_more_weeks": "Mehr Wochen anzeigen",
+        "kd_offered": "Tausch angeboten",
+        "kd_offer_hint": "Kannst du an deinen Tagen nicht? Wähle sie aus und biete sie zum Tausch an: Sie bekommen einen gelben Punkt, damit andere dich fragen können.",
+        "kd_offer_btn": "Tausch anbieten",
+        "kd_unoffer_btn": "Angebot zurücknehmen",
         "kd_swap_need_two": "Für einen Tausch wähle Tage von genau zwei verschiedenen Zimmern.",
         "kd_cover_same": "Wähle Tage, die nicht schon zu diesem Zimmer gehören.",
         "kd_log_plan": "Neuer Plan ab {when}: {chain}",
@@ -2773,6 +3411,14 @@ for _lang in ("en", "de"):
 
 with db:
     ensure_floors()
+    ensure_section_pins()
+    # The single house rules PDF of earlier versions becomes the first of up to 10 documents.
+    if not db.execute("SELECT 1 FROM docs").fetchone():
+        old = db.execute("SELECT filename, data FROM documents WHERE key='house_rules'").fetchone()
+        if old and old["data"]:
+            db.execute("INSERT INTO docs(title, filename, data, position, updated_at) VALUES ('Hausordnung', ?, ?, 1, ?)",
+                       (old["filename"] or "Hausordnung.pdf", old["data"], int(time.time())))
+            db.execute("DELETE FROM documents WHERE key='house_rules'")
 
 
 class Portal(BaseHTTPRequestHandler):
@@ -2806,7 +3452,9 @@ class Portal(BaseHTTPRequestHandler):
             self.send_header("Content-Encoding", "gzip")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "same-origin")
-        self.send_header("X-Robots-Tag", "noindex, nofollow")  # internal site: keep it out of search engines
+        self.send_header("X-Robots-Tag", "noindex, nofollow")
+        for c in getattr(self, "pending_cookies", ()):
+            self.send_header("Set-Cookie", c + ("; Secure" if SECURE_COOKIES else ""))  # internal site: keep it out of search engines
         if mime.startswith("text/html"):
             self.send_header("Content-Security-Policy", CSP)
             self.send_header("X-Frame-Options", "DENY")
@@ -2892,6 +3540,18 @@ class Portal(BaseHTTPRequestHandler):
             pass
         return jar
 
+    def activity_view(self, default, board=False):
+        """Chosen activities filter (?view=...); the phone remembers it in a cookie."""
+        name = "actview_b" if board else "actview"
+        allowed = ("soon", "new") if board else ("cat", "soon", "new")
+        q = parse_qs(urlparse(self.path).query).get("view", [""])[0]
+        if q in allowed:
+            self.pending_cookies = getattr(self, "pending_cookies", []) + [
+                f"{name}={q}; SameSite=Strict; Path=/; Max-Age=31536000"]
+            return q
+        jar = self._cookies()
+        return jar[name].value if name in jar and jar[name].value in allowed else default
+
     def my_floor(self):
         """(floor, room) this phone chose under 'Mein Zimmer', or (None, '')."""
         jar = self._cookies()
@@ -2901,6 +3561,34 @@ class Portal(BaseHTTPRequestHandler):
             return (f, unquote(room)) if f in FLOORS and room else (None, "")
         except (KeyError, ValueError):
             return None, ""
+
+    def section_ok(self, key, level):
+        """Coordinator tools of a section: admins always; Coordinators after entering the section PIN on this phone."""
+        if level == "admin":
+            return True
+        if level != "dienstleiter":
+            return False
+        jar = self._cookies()
+        return ("sp_" + key) in jar and hmac.compare_digest(jar["sp_" + key].value, section_pass(key))
+
+    def section_tools_html(self, key, t, level):
+        """For Coordinators: unlock box (locked) or 'change PIN / lock again' (unlocked). Nothing for residents/admins."""
+        if level != "dienstleiter":
+            return ""
+        hidden = f'<input type="hidden" name="key" value="{key}"><input type="hidden" name="next" value="{SECTION_PATHS[key]}">'
+        pin_in = ('<input name="{n}" inputmode="numeric" pattern="[0-9]{{4}}" maxlength="4" autocomplete="off" '
+                  'class="kd-pin-input" required>')
+        if not self.section_ok(key, level):
+            return (f'<details class="drawer-box sec-lock"><summary>🔒 {esc(t["sec_unlock"])}</summary><div class="drawer-body">'
+                    f'<p class="edit-hint">{esc(t["sec_unlock_hint"])}</p>'
+                    + form("section-unlock", hidden + f'<label>PIN{pin_in.format(n="pin")}</label>' + button(t["kd_pin_open"]))
+                    + "</div></details>")
+        return (f'<details class="drawer-box sec-lock"><summary>🔓 {esc(t["sec_unlocked"])}</summary><div class="drawer-body">'
+                + form("section-pin", hidden
+                       + f'<label>{esc(t["kd_pin_old"])}{pin_in.format(n="old_pin")}</label>'
+                       + f'<label>{esc(t["sec_new_pin"])}{pin_in.format(n="pin")}</label>' + button(t["kd_pin_save"], "btn-sm"))
+                + form("section-lock", hidden + button(t["sec_lock_again"], "btn-secondary btn-sm"), extra='class="sec-relock"')
+                + "</div></details>")
 
     def floor_allowed(self, floor, is_admin):
         """Admins always; everyone else (Coordinators too) only if the floor has no PIN or this phone entered it."""
@@ -3013,6 +3701,10 @@ class Portal(BaseHTTPRequestHandler):
         can_manage_guestroom = is_admin
         can_manage_rules_news = is_admin
         can_manage_passwords = is_admin
+        can_shelf = self.section_ok("shelf", level)
+        can_laundry = self.section_ok("laundry", level)
+        can_act = self.section_ok("activities", level)
+        can_duties = self.section_ok("duties", level)
 
         if path == "/app":
             return self.reply(page(t["install_title"], install_page_html(t), lang=lang, current_path=path,
@@ -3062,8 +3754,8 @@ class Portal(BaseHTTPRequestHandler):
             return self.image(row["thumb"] if small else row["image"])
 
         if path.startswith("/note-foto/") and path[11:].isdigit():
-            row = db.execute("SELECT image, thumb FROM note_photos WHERE id=?", (int(path[11:]),)).fetchone()
-            if not row:
+            row = db.execute("SELECT image, thumb, kind FROM note_photos WHERE id=?", (int(path[11:]),)).fetchone()
+            if not row or (row["kind"] == "msg" and self.access_level() != "admin"):
                 return self.reply("", 404)
             small = "t=1" in (parsed.query or "").split("&") and row["thumb"]
             return self.image(row["thumb"] if small else row["image"])
@@ -3092,8 +3784,11 @@ class Portal(BaseHTTPRequestHandler):
             row = db.execute("SELECT image FROM mini_log_photos WHERE id=?", (path[14:],)).fetchone()
             return self.image(row[0]) if row else self.reply("", 404)
 
-        if path == "/hausordnung.pdf":
-            row = db.execute("SELECT filename, data FROM documents WHERE key='house_rules'").fetchone()
+        if path == "/hausordnung.pdf" or (path.startswith("/dokument/") and path[10:].isdigit()):
+            if path == "/hausordnung.pdf":   # old link: the first document
+                row = db.execute("SELECT filename, data FROM docs ORDER BY position, id LIMIT 1").fetchone()
+            else:
+                row = db.execute("SELECT filename, data FROM docs WHERE id=?", (int(path[10:]),)).fetchone()
             if not row or not row["data"]:
                 return self.reply(t["page_unavailable"], 404)
             fname = (row["filename"] or "Hausordnung.pdf").replace('"', "")
@@ -3125,6 +3820,7 @@ class Portal(BaseHTTPRequestHandler):
                 (t["rules_card_title"], t["card_rules_desc"], "regeln", "rules", 6),
                 (t["activities_title"], t["card_activities_desc"], "aktivitaeten", "activities", 7),
                 (t["floors_title"], "", "etagen", "floors", 3),
+                (t["msg_tile"], "", "nachricht", "message", 4),
             ]
             if can_manage_passwords:
                 cards.append((t["admin_settings"], t["card_admin_desc"], "admin", "admin", 4))
@@ -3154,7 +3850,7 @@ class Portal(BaseHTTPRequestHandler):
 
             with db:
                 purge_taken_items()
-            intro_html = message_block("shelf_intro", lang, can_manage_general, "/objekte")
+            intro_html = message_block("shelf_intro", lang, can_shelf, "/objekte")
 
             filter_checks = "".join(
                 f'<label class="tag-check"><input type="checkbox" name="tag" value="{esc(k)}"'
@@ -3183,7 +3879,7 @@ class Portal(BaseHTTPRequestHandler):
             cards_html = []
             for r in rows:
                 age_days = max(0, (now - (r["created_at"] or now)) // 86400)
-                is_overdue = can_manage_general and age_days >= max_days
+                is_overdue = can_shelf and age_days >= max_days
                 overdue_cls = " overdue" if is_overdue else ""
                 cards_html.append(
                     f'<a class="item-card{overdue_cls}" href="/objekte/{r["id"]}">'
@@ -3203,7 +3899,7 @@ class Portal(BaseHTTPRequestHandler):
                 f"<span>{esc(label_pair[1] if lang == 'de' else label_pair[0])}</span></label>"
                 for k, label_pair in tags_map.items()
             )
-            upload_hint_html = message_block("post_item_hint", lang, can_manage_general, "/objekte")
+            upload_hint_html = message_block("post_item_hint", lang, can_shelf, "/objekte")
             upload_drawer = (
                 f'<details class="drawer-box">'
                 f"<summary>{esc(t['post_item'])}</summary>"
@@ -3225,7 +3921,7 @@ class Portal(BaseHTTPRequestHandler):
             )
 
             admin_shelf_drawer = ""
-            if can_manage_general:
+            if can_shelf:
                 confirm_rm_tag = esc(t["remove_tag_confirm"])
                 tag_rows_html = "".join(
                     f'<div class="tag-admin-row">'
@@ -3277,9 +3973,9 @@ class Portal(BaseHTTPRequestHandler):
             age_days = max(0, (now - (row["created_at"] or now)) // 86400)
             age_text = t["posted_today"] if age_days == 0 else t["posted_days"].format(days=age_days)
             is_overdue = age_days >= max_days
-            overdue_cls = " overdue" if (can_manage_general and is_overdue) else ""
+            overdue_cls = " overdue" if (can_shelf and is_overdue) else ""
             badge_lbl = t["overdue_badge"].format(days=max_days)
-            overdue_tag = f'<span class="overdue-badge">{esc(badge_lbl)}</span>' if (can_manage_general and is_overdue) else ""
+            overdue_tag = f'<span class="overdue-badge">{esc(badge_lbl)}</span>' if (can_shelf and is_overdue) else ""
             confirm_msg = esc(t["taken_confirm"])
             if row["taken_at"]:
                 item_action = (
@@ -3566,11 +4262,15 @@ class Portal(BaseHTTPRequestHandler):
             )
 
         elif path == "/wasch":
+            me = self.voter_id()
+
+            def ask(question):
+                return f'onsubmit="return confirm({esc(json.dumps(question))})"'
             title = t["laundry"]
             with db:
                 sync_machines()
             grace_mins = get_laundry_grace_mins()
-            rules_content = message_block("laundry_rules", lang, can_manage_general, "/wasch")
+            rules_content = message_block("laundry_rules", lang, can_laundry, "/wasch")
             rules_box = (
                 f'<div class="rules-banner laundry-rules">'
                 f"<strong>{esc(t['laundry_rules_title'])}</strong>"
@@ -3590,23 +4290,35 @@ class Portal(BaseHTTPRequestHandler):
                         f'<p class="m-countdown" data-until="{m["end_ts"]}" data-prefix="{esc(t["time_left"])}"></p>'
                     )
                     if m["reserved"]:
+                        not_mine_res = bool(m["res_owner"]) and m["res_owner"] != me
                         res_html = (
                             f'<div class="m-reserved-row">'
                             f'<span class="m-reserved-tag">{esc(t["reserved_badge"])}</span>'
-                            + form("machine-unreserve", f'<input type="hidden" name="id" value="{m["id"]}">' + button(t["cancel_reserve_btn"], "btn-secondary btn-sm"))
+                            + (f'<span class="m-mine">{esc(t["m_your_reservation"])}</span>' if (m["res_owner"] and not not_mine_res) else "")
+                            + form("machine-unreserve", f'<input type="hidden" name="id" value="{m["id"]}">' + button(t["cancel_reserve_btn"], "btn-secondary btn-sm"),
+                                   extra=ask(t["m_not_yours_unreserve"]) if not_mine_res else "")
                             + "</div>"
                         )
                     else:
                         res_html = form("machine-reserve", f'<input type="hidden" name="id" value="{m["id"]}">' + button(t["reserve_next_btn"], "btn-secondary"))
+                    not_mine = bool(m["owner"]) and m["owner"] != me
+                    if m["owner"] and not not_mine:
+                        status_badge += f'<span class="m-mine">{esc(t["m_your_laundry"])}</span>'
                     action_html = (
                         f'<div class="m-actions">'
-                        + form("machine-end", f'<input type="hidden" name="id" value="{m["id"]}">' + button(t["ended_early_btn"], "btn-approve"))
+                        + form("machine-end", f'<input type="hidden" name="id" value="{m["id"]}">' + button(t["ended_early_btn"], "btn-approve"),
+                               extra=ask(t["m_not_yours_end"]) if not_mine else "")
                         + res_html
                         + "</div>"
                     )
                 else:
+                    start_extra = 'class="machine-start-form"'
                     if st == "pending":
                         status_badge = f'<span class="m-badge pending">{esc(t["status_machine_pend"])}</span>'
+                        if m["res_owner"] and m["res_owner"] == me:
+                            status_badge += f'<span class="m-mine">{esc(t["m_your_reservation"])}</span>'
+                        elif m["res_owner"]:
+                            start_extra += " " + ask(t["m_not_yours_start"].format(time=fmt_clock(m["pending_until"])))
                         time_info = (
                             f'<p class="m-time-main">{esc(t["pending_until_time"].format(time=fmt_clock(m["pending_until"])))}</p>'
                             f'<p class="m-countdown" data-until="{m["pending_until"]}" data-prefix="{esc(t["time_left"])}"></p>'
@@ -3636,11 +4348,11 @@ class Portal(BaseHTTPRequestHandler):
                         f'<p class="m-end-preview" data-prefix="{esc(t["ends_at_preview"])}"></p>'
                         + button(t["start_machine_btn"], "m-start-submit")
                         + "</details>",
-                        extra='class="machine-start-form"',
+                        extra=start_extra,
                     )
 
                 admin_m_tools = ""
-                if can_manage_general:
+                if can_laundry:
                     sel_w = " selected" if m["kind"] == "washer" else ""
                     sel_d = " selected" if m["kind"] == "dryer" else ""
                     admin_m_tools = (
@@ -3675,7 +4387,7 @@ class Portal(BaseHTTPRequestHandler):
 
             machines_html = f'<div class="gallery-grid">{"".join(m_cards)}</div>' if m_cards else f"<p>{t['no_machines']}</p>"
             admin_laundry_drawer = ""
-            if can_manage_general:
+            if can_laundry:
                 admin_laundry_drawer = (
                     f'<details class="drawer-box">'
                     f"<summary>{esc(t['manage_laundry_admin'])}</summary>"
@@ -3706,7 +4418,11 @@ class Portal(BaseHTTPRequestHandler):
             title = t["rules_card_title"].replace("\u00ad", "")
             ann_rows = list(db.execute("SELECT * FROM announcements ORDER BY pinned DESC, id DESC"))
             votes = upvoted_ids("up-ann", self.voter_id())
-            ann_cards = [note_card(a, t, a["id"] in votes, manage=can_manage_rules_news, voter=self.voter_id())
+            voter = self.voter_id()
+            jar = self._cookies()
+            room_hint = unquote(jar["slotroom"].value) if "slotroom" in jar else self.my_floor()[1]
+            ann_cards = [note_card(a, t, a["id"] in votes, manage=can_manage_rules_news, voter=voter,
+                                   extra=slots_html(a["id"], t, lang, voter, room_hint, is_admin))
                          for a in ann_rows]
 
             ann_list_html = (
@@ -3725,10 +4441,21 @@ class Portal(BaseHTTPRequestHandler):
                         "add-announcement",
                         f'<label>{esc(t["ann_title_label"])}<input type="text" name="title" maxlength="120" required></label>'
                         f'<label>{esc(t["ann_body_label"])}<textarea name="body" rows="4" maxlength="2000" required></textarea></label>'
+                        f'<details class="slot-create"><summary>{esc(t["slot_create"])}</summary>'
+                        f'<p class="edit-hint">{esc(t["slot_create_hint"])}</p>'
+                        f'<div class="date-pair"><label>{esc(t["slot_day_n"].format(n=1))}<input type="date" name="slot_day"></label>'
+                        f'<label>{esc(t["slot_day_n"].format(n=2))}<input type="date" name="slot_day"></label>'
+                        f'<label>{esc(t["slot_day_n"].format(n=3))}<input type="date" name="slot_day"></label></div>'
+                        f'<div class="date-pair"><label>{esc(t["slot_from"])}<input type="time" name="slot_from" value="09:00"></label>'
+                        f'<label>{esc(t["slot_to"])}<input type="time" name="slot_to" value="19:00"></label>'
+                        f'<label>{esc(t["slot_len"])}<select name="slot_len"><option value="5">5 min</option><option value="10">10 min</option>'
+                        f'<option value="15">15 min</option></select></label></div></details>'
                         f'<label>{esc(t["note_photos_label"])}<input type="file" class="note-photo-input" accept="image/jpeg,image/png,image/webp" multiple></label>'
                     f'<div class="note-photo-preview"></div>'
                         f'<label>{esc(t["poll_label"])}<textarea name="poll" rows="3" maxlength="800" placeholder="{esc(t["poll_ph"])}"></textarea>'
                     f'<small class="edit-hint">{esc(t["poll_hint"])}</small></label>'
+                    f'<label>{esc(t["su_create_label"])}<input name="signup" maxlength="40" placeholder="{esc(t["su_create_ph"])}">'
+                    f'<small class="edit-hint">{esc(t["su_create_hint"])}</small></label>'
                         f'<label class="tag-check"><input type="checkbox" name="pinned" value="1"><span>{esc(t["ann_pin_label"])}</span></label>'
                         + button(t["publish_ann_btn"]),
                     )
@@ -3736,46 +4463,48 @@ class Portal(BaseHTTPRequestHandler):
                 )
 
             rules_text_html = message_block("house_rules_text", lang, can_manage_rules_news, "/regeln")
-            pdf_row = db.execute("SELECT filename FROM documents WHERE key='house_rules'").fetchone()
-            pdf_btn_html = (
-                f'<p><a class="btn-pdf" href="/hausordnung.pdf" target="_blank" rel="noopener">{esc(t["open_rules_pdf"])}</a></p>'
-                if pdf_row
-                else ""
-            )
-
-            admin_pdf_html = ""
+            docs = list(db.execute("SELECT id, title, filename FROM docs ORDER BY position, id"))
+            doc_links = "".join(
+                f'<a class="btn-pdf doc-link" href="/dokument/{d["id"]}" target="_blank" rel="noopener">📄 {esc(d["title"])}</a>' for d in docs)
+            manage = ""
             if can_manage_rules_news:
-                current_pdf_note = (
-                    f'<p><small>{esc(t["pdf_current"])}: <strong>{esc(pdf_row["filename"])}</strong></small></p>'
-                    if pdf_row
-                    else ""
-                )
-                remove_pdf_form = (
-                    form("remove-rules-pdf", button(t["remove_pdf_btn"], "btn-reject btn-sm"))
-                    if pdf_row
-                    else ""
-                )
-                admin_pdf_html = (
-                    f'<hr class="drawer-sep">'
-                    f'<h3>{esc(t["manage_rules_pdf"])}</h3>'
-                    f"{current_pdf_note}"
-                    + form(
-                        "upload-rules-pdf",
-                        f'<label>{esc(t["pdf_upload_label"])}<input type="file" id="rules-pdf-input" accept="application/pdf" required></label>'
-                        f'<input type="hidden" name="filename" id="rules-pdf-filename">'
-                        f'<input type="hidden" name="pdf_b64" id="rules-pdf-b64">'
-                        + f'<button type="submit" id="rules-pdf-submit" class="btn-sm" disabled>{esc(t["upload_pdf_btn"])}</button>',
-                        extra='id="rules-pdf-form"',
-                    )
-                    + remove_pdf_form
-                )
+                pdf_fields = ('<input type="hidden" name="filename" class="pdf-name"><input type="hidden" name="pdf_b64" class="pdf-b64">')
+                rows = ""
+                for i, d in enumerate(docs):
+                    hid = f'<input type="hidden" name="id" value="{d["id"]}">'
+                    rows += (f'<li class="doc-admin-row"><div class="doc-admin-main">'
+                             + form("doc-rename", hid + f'<input name="title" maxlength="80" value="{esc(d["title"])}" required '
+                                    f'aria-label="{esc(t["doc_title_label"])}">' + button(t["save"], "btn-secondary btn-sm"), extra='class="doc-rename"')
+                             + f'<small>{esc(d["filename"])}</small></div><div class="doc-admin-tools">'
+                             + (form("doc-move", hid + '<input type="hidden" name="dir" value="up">' + button("↑", "btn-secondary btn-sm"))
+                                if i else "")
+                             + (form("doc-move", hid + '<input type="hidden" name="dir" value="down">' + button("↓", "btn-secondary btn-sm"))
+                                if i < len(docs) - 1 else "")
+                             + form("doc-replace", hid + pdf_fields
+                                    + f'<label class="btn-secondary btn-sm doc-file-btn">{esc(t["doc_replace"])}'
+                                    f'<input type="file" class="pdf-file" accept="application/pdf" hidden></label>', extra='class="pdf-upload-form auto"')
+                             + form("doc-delete", hid + button(t["remove"], "btn-secondary btn-sm doc-del"),
+                                    extra=f'onsubmit="return confirm({esc(json.dumps(t["doc_delete_confirm"]))})"')
+                             + "</div></li>")
+                add = (form("doc-add", f'<label>{esc(t["doc_title_label"])}<input name="title" maxlength="80" required '
+                                        f'placeholder="{esc(t["doc_title_ph"])}"></label>'
+                                        f'<label>{esc(t["pdf_upload_label"])}<input type="file" class="pdf-file" accept="application/pdf" required></label>'
+                                        + pdf_fields + button(t["upload_pdf_btn"], "btn-sm pdf-submit"), extra='class="pdf-upload-form"')
+                       if len(docs) < DOCS_MAX else f'<p class="edit-hint">{esc(t["doc_full"])}</p>')
+                manage = (f'<hr class="drawer-sep"><h3>{esc(t["doc_manage"])} ({len(docs)}/{DOCS_MAX})</h3>'
+                          f'<ul class="doc-admin-list">{rows}</ul>{add}')
+            docs_open = " open" if parse_qs(parsed.query).get("docs") == ["1"] else ""
+            docs_drawer = ((f'<details class="drawer-box" id="docs"{docs_open}><summary>{esc(t["doc_heading"])} ({len(docs)})</summary>'
+                            f'<div class="drawer-body"><div class="doc-links">{doc_links}</div>{manage}</div></details>')
+                           if (docs or can_manage_rules_news) else "")
+            pdf_btn_html = admin_pdf_html = ""
 
             rules_drawer = (
                 f'<details class="drawer-box rules-drawer">'
                 f"<summary>{esc(t['house_rules_drawer'])}</summary>"
                 f'<div class="drawer-body">{rules_text_html}{pdf_btn_html}{admin_pdf_html}</div>'
                 f"</details>"
-            )
+            ) + docs_drawer
 
             rules_js = asset_script("photo.js") if can_manage_rules_news else ""
             script_tag = f"{rules_js}" if rules_js else ""
@@ -3787,13 +4516,17 @@ class Portal(BaseHTTPRequestHandler):
 
         elif path == "/aktivitaeten":
             title = t["activities_title"]
-            intro_html = message_block("activities_intro", lang, can_manage_general, "/aktivitaeten")
+            with db:
+                mini_cleanup()
+            today = date.today()
+            view = self.activity_view("cat")
+            intro_html = message_block("activities_intro", lang, can_act, "/aktivitaeten") + mini_view_bar(t, "/aktivitaeten", view, True)
             act_rows = list(db.execute("SELECT id, title FROM activities ORDER BY id DESC"))
             confirm_rm_act = esc(t["remove_activity_confirm"])
             if act_rows:
                 act_cards = []
                 for a in act_rows:
-                    mini_cnt = db.execute("SELECT COUNT(*) FROM mini_activities WHERE activity_id=?", (a["id"],)).fetchone()[0]
+                    mini_cnt = db.execute("SELECT COUNT(*) FROM mini_activities WHERE activity_id=? AND deleted_at=0", (a["id"],)).fetchone()[0]
                     act_cards.append(
                         f'<article class="room-card act-card">'
                         f'<img src="/act-foto/{a["id"]}" alt="{esc(a["title"])}">'
@@ -3827,8 +4560,24 @@ class Portal(BaseHTTPRequestHandler):
                 + "</div></details>"
             )
 
+            if view != "cat":
+                rows = list(db.execute("SELECT m.*, a.title AS act_title FROM mini_activities m JOIN activities a ON m.activity_id = a.id "
+                                       "WHERE m.deleted_at = 0"))
+                cards = "".join(mini_card_html(m, t, lang, today, m["act_title"]) for m in mini_sorted(rows, view, today))
+                acts_html = f'<div class="gallery-grid">{cards}</div>' if cards else f"<p>{esc(t['no_minis'])}</p>"
+            bin_html = ""
+            if can_act:
+                binned = list(db.execute("SELECT m.id, m.title, m.event_date, a.title AS act_title FROM mini_activities m "
+                                         "JOIN activities a ON m.activity_id = a.id WHERE m.deleted_at > 0 ORDER BY m.deleted_at DESC"))
+                if binned:
+                    items = "".join(
+                        f'<li><span><strong>{esc(b["title"])}</strong> · {esc(b["act_title"])}</span>'
+                        + form("mini-restore", f'<input type="hidden" name="id" value="{b["id"]}">' + button(t["bin_restore"], "btn-secondary btn-sm"))
+                        + "</li>" for b in binned)
+                    bin_html = (f'<details class="drawer-box"><summary>{esc(t["bin_title"])} ({len(binned)})</summary><div class="drawer-body">'
+                                f'<p class="edit-hint">{esc(t["bin_hint"])}</p><ul class="bin-list">{items}</ul></div></details>')
             act_js = asset_script("photo.js")
-            body = f"{intro_html}{acts_html}{add_act_drawer}{act_js}"
+            body = f"{intro_html}{acts_html}{add_act_drawer}{bin_html}{act_js}"
 
         elif path.startswith("/aktivitaeten/") and path[14:].isdigit():
             act_id = int(path[14:])
@@ -3849,32 +4598,15 @@ class Portal(BaseHTTPRequestHandler):
                 + "</div>"
             )
 
-            minis = list(
-                db.execute(
-                    "SELECT id, title, max_participants FROM mini_activities WHERE activity_id=? ORDER BY id DESC",
-                    (act_id,),
-                )
-            )
-            confirm_rm_mini = esc(t["remove_mini_confirm"])
+            with db:
+                mini_cleanup()
+            today = date.today()
+            view = self.activity_view("new", board=True)
+            minis = mini_sorted(list(db.execute("SELECT * FROM mini_activities WHERE activity_id=? AND deleted_at=0", (act_id,))),
+                                view, today)
             if minis:
-                mini_cards = []
-                for m in minis:
-                    mini_cards.append(
-                        f'<article class="room-card act-card">'
-                        f'<img src="/mini-foto/{m["id"]}" alt="{esc(m["title"])}">'
-                        f'<div class="room-card-body">'
-                        f'<div class="act-card-text"><h3><a class="card-link" href="/mini/{m["id"]}">{esc(m["title"])}</a></h3></div>'
-                        f'<div class="act-card-actions">'
-                        + form(
-                            "remove-mini-activity",
-                            f'<input type="hidden" name="id" value="{m["id"]}">'
-                            f'<input type="hidden" name="activity_id" value="{act_id}">'
-                            + icon_control("trash", t["remove"]),
-                            extra=f'onsubmit="return confirm(\'{confirm_rm_mini}\')"',
-                        )
-                        + "</div></div></article>"
-                    )
-                minis_html = f'<div class="gallery-grid">{"".join(mini_cards)}</div>'
+                minis_html = (mini_view_bar(t, f"/aktivitaeten/{act_id}", view, False)
+                              + f'<div class="gallery-grid">{"".join(mini_card_html(m, t, lang, today) for m in minis)}</div>')
             else:
                 minis_html = f"<p>{esc(t['no_minis'])}</p>"
 
@@ -3888,6 +4620,8 @@ class Portal(BaseHTTPRequestHandler):
                     + f'<label>{esc(t["mini_photo_label"])}<input id="mini-photo" type="file" accept="image/jpeg,image/png,image/webp" required></label>'
                     + f'<label>{esc(t["mini_name_label"])}<input type="text" name="title" id="mini-title" maxlength="100" placeholder="{esc(t["mini_name_ph"])}" required></label>'
                     + f'<label>{esc(t["mini_max_label"])}<input type="number" name="max_participants" id="mini-max" min="1" max="200" value="10" required></label>'
+                    + f'<div class="date-pair"><label>{esc(t["ev_date_label"])}<input type="date" name="event_date"></label>'
+                    f'<label>{esc(t["ev_time_label"])}<input type="time" name="event_time"></label></div>'
                     + '<input type="hidden" name="image" id="mini-image">'
                     + f'<button type="submit" id="mini-submit" disabled>{esc(t["create_mini_btn"])}</button>',
                     extra='id="add-mini-form"',
@@ -3896,7 +4630,7 @@ class Portal(BaseHTTPRequestHandler):
             )
 
             # Big-Activity Photo Gallery
-            gal_hint_html = message_block("activity_gallery_hint", lang, can_manage_general, f"/aktivitaeten/{act_id}")
+            gal_hint_html = message_block("activity_gallery_hint", lang, can_act, f"/aktivitaeten/{act_id}")
             gal_rows = list(
                 db.execute(
                     "SELECT id, caption FROM activity_photos WHERE activity_id=? ORDER BY id DESC",
@@ -3942,7 +4676,7 @@ class Portal(BaseHTTPRequestHandler):
                 + f'<input type="hidden" name="activity_id" value="{act_id}">'
                 + icon_control("trash", t["remove"]),
                 extra=f'onsubmit="return confirm({esc(json.dumps(t["remove_photo_confirm"]))})"',
-            ) if can_manage_general else ""
+            ) if can_act else ""
             lightbox_modal = (
                 f'<div id="receipt-modal" class="lightbox-backdrop hidden">'
                 f'<div class="lightbox-box">'
@@ -3975,7 +4709,7 @@ class Portal(BaseHTTPRequestHandler):
                 """SELECT m.*, a.title AS activity_title
                    FROM mini_activities m
                    JOIN activities a ON m.activity_id = a.id
-                   WHERE m.id = ?""",
+                   WHERE m.id = ? AND m.deleted_at = 0""",
                 (mini_id,),
             ).fetchone()
             if not mini:
@@ -3999,10 +4733,23 @@ class Portal(BaseHTTPRequestHandler):
                 + "</div>"
             )
 
+            today = date.today()
+            when = fmt_event(mini["event_date"], mini["event_time"], lang, today, t)
+            date_form = form(
+                "mini-date",
+                f'<input type="hidden" name="mini_id" value="{mini_id}">'
+                f'<div class="date-pair"><label>{esc(t["ev_date_label"])}<input type="date" name="event_date" value="{esc(mini["event_date"])}"></label>'
+                f'<label>{esc(t["ev_time_label"])}<input type="time" name="event_time" value="{esc(mini["event_time"])}"></label></div>'
+                f'<div class="admin-btn-row"><button type="submit" name="action" value="save" class="btn-sm">{esc(t["save"])}</button>'
+                + (f'<button type="submit" name="action" value="clear" class="btn-secondary btn-sm">{esc(t["ev_clear"])}</button>' if when else "")
+                + "</div>")
+            date_html = (f'<details class="mini-date-box"><summary>📅 <strong>{esc(when) if when else esc(t["ev_none"])}</strong> · '
+                         f'<span class="kd-me-change">{esc(t["ev_change"] if when else t["ev_add"])}</span></summary>{date_form}'
+                         + (f'<p class="edit-hint">{esc(t["ev_autodelete_hint"])}</p>' if when else "") + "</details>")
             mini_header = (
                 f'<div class="booking-room-header mini-hero">'
                 f'<img src="/mini-foto/{mini_id}" alt="{esc(title)}">'
-                f'<div><span class="mini-cap-badge">{esc(cap_lbl)}</span>'
+                f'<div><span class="mini-cap-badge">{esc(cap_lbl)}</span>{date_html}'
                 f"{message_block('mini_notes_hint', lang, is_admin, path)}</div>"
                 f"</div>"
             )
@@ -4036,6 +4783,8 @@ class Portal(BaseHTTPRequestHandler):
                     f'<div class="note-photo-preview"></div>'
                     f'<label>{esc(t["poll_label"])}<textarea name="poll" rows="3" maxlength="800" placeholder="{esc(t["poll_ph"])}"></textarea>'
                     f'<small class="edit-hint">{esc(t["poll_hint"])}</small></label>'
+                    f'<label>{esc(t["su_create_label"])}<input name="signup" maxlength="40" placeholder="{esc(t["su_create_ph"])}">'
+                    f'<small class="edit-hint">{esc(t["su_create_hint"])}</small></label>'
                     f'<label class="tag-check"><input type="checkbox" name="pinned" value="1"><span>{esc(t["note_pin_label"])}</span></label>'
                     + button(t["post_note_btn"]),
                 )
@@ -4054,6 +4803,125 @@ class Portal(BaseHTTPRequestHandler):
 
             mini_js = asset_script("photo.js")
             body = f"{top_bar}{mini_header}{notes_section}{tracker_section}{lightbox_modal}{mini_js}"
+
+        elif path == "/nachricht":
+            title = t["msg_title"]
+            if parse_qs(parsed.query).get("gesendet") == ["1"]:
+                body = (f'<section class="msg-sent"><h2>{esc(t["msg_sent_title"])}</h2><p>{esc(t["msg_sent_text"])}</p>'
+                        f'<p><a href="/nachricht">{esc(t["msg_another"])}</a> · <a href="/">{esc(t["back_overview"])}</a></p></section>')
+            else:
+                body = (f'<p class="editable-msg">{esc(t["msg_intro"])}</p>'
+                        f'<ul class="msg-promises"><li>{esc(t["msg_p1"])}</li><li>{esc(t["msg_p2"])}</li><li>{esc(t["msg_p3"])}</li></ul>'
+                        + "<section>" + form(
+                            "anon-send",
+                            f'<label>{esc(t["msg_text_label"])}<textarea name="body" rows="6" maxlength="3000" required '
+                            f'placeholder="{esc(t["msg_text_ph"])}"></textarea></label>'
+                            f'<label>{esc(t["note_photos_label"])}<input type="file" class="note-photo-input" accept="image/jpeg,image/png,image/webp" multiple></label>'
+                            f'<div class="note-photo-preview"></div>' + button(t["msg_send"]))
+                        + "</section>")
+
+        elif path.startswith("/liste/") and len(path.split("/")) == 4 and path.split("/")[2] in ("mini", "ann") and path.split("/")[3].isdigit():
+            kind, note_id = path.split("/")[2], int(path.split("/")[3])
+            note = db.execute(f"SELECT * FROM {'mini_notes' if kind == 'mini' else 'announcements'} WHERE id=?", (note_id,)).fetchone()
+            if not note or not note["signup"]:
+                return self.reply(t["page_unavailable"], 404)
+            title = note["title"] or (note["body"] or "")[:60]
+            back = f"/mini/{note['mini_id']}#note-mini-{note_id}" if kind == "mini" else f"/regeln#note-ann-{note_id}"
+            entries = list(db.execute("SELECT * FROM signup_entries WHERE kind=? AND note_id=? ORDER BY id", (kind, note_id)))
+            trs = "".join(f'<tr><td>{esc(e["name"])}</td><td>{esc(e["answer"])}</td><td></td></tr>' for e in entries)
+            body = (f'<p class="no-print"><a href="{back}">{esc(t["su_back"])}</a></p>'
+                    f'<p class="no-print"><button type="button" class="btn-secondary btn-sm js-print">{esc(t["slot_print"])}</button></p>'
+                    f'<div class="print-sheet"><h2 class="print-title">{esc(title)}</h2>'
+                    f'<table class="print-table su-print-table"><thead><tr><th>{esc(t["su_name"])}</th><th>{esc(note["signup"])}</th>'
+                    f'<th>{esc(t["slot_col_notes"])}</th></tr></thead><tbody>{trs}</tbody></table></div>')
+
+        elif path.startswith("/ablauf/") and is_admin and path[8:].removesuffix(".csv").isdigit():
+            sset = db.execute("SELECT ss.*, a.title AS ann_title FROM slot_sets ss JOIN announcements a ON a.id = ss.ann_id WHERE ss.id=?",
+                              (int(path[8:].removesuffix(".csv")),)).fetchone()
+            if not sset:
+                return self.reply(t["page_unavailable"], 404)
+            taken = list(db.execute("SELECT * FROM slots WHERE set_id=? AND room != '' ORDER BY day, start", (sset["id"],)))
+            if path.endswith(".csv"):
+                lines = ["Tag;Uhrzeit;Zimmer" if lang == "de" else "Day;Time;Room"]
+                for r in taken:
+                    d = date.fromisoformat(r["day"])
+                    lines.append(f'{slot_day_full(d, lang)};{r["start"]}–{slot_end(r["start"], sset["minutes"])};{r["room"]}')
+                data_out = ("\ufeff" + "\r\n".join(lines) + "\r\n").encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "text/csv; charset=utf-8")
+                self.send_header("Content-Disposition", 'attachment; filename="termine.csv"')
+                self.send_header("Content-Length", str(len(data_out)))
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(data_out)
+                return
+            title = t["slot_ablauf"]
+            by_day = {}
+            for r in taken:
+                by_day.setdefault(r["day"], []).append(r)
+            screen, printed = "", ""
+            for day_iso, rows in by_day.items():
+                d = date.fromisoformat(day_iso)
+                items = "".join(
+                    f'<li id="slot-{r["id"]}" class="{"done" if r["done"] else ""}">'
+                    + form("slot-done", f'<input type="hidden" name="id" value="{r["id"]}">'
+                           f'<button class="ablauf-line" aria-pressed="{str(bool(r["done"])).lower()}"><span class="ablauf-time">{r["start"]}</span>'
+                           f'<span class="ablauf-room">{esc(r["room"])}</span><span class="ablauf-check">{"✓" if r["done"] else ""}</span></button>')
+                    + form("slot-free", f'<input type="hidden" name="id" value="{r["id"]}"><input type="hidden" name="next" value="ablauf">'
+                           + button(t["slot_free_btn"], "btn-secondary btn-sm"),
+                           extra=f'onsubmit="return confirm({esc(json.dumps(t["slot_free_confirm"]))})"')
+                    + "</li>" for r in rows)
+                screen += f'<section class="ablauf-day"><h2>{esc(slot_day_full(d, lang))}</h2><ul class="ablauf-list">{items}</ul></section>'
+                trs = "".join(f'<tr><td>{r["start"]}–{slot_end(r["start"], sset["minutes"])}</td><td>{esc(r["room"])}</td><td></td></tr>' for r in rows)
+                printed += (f'<div class="print-page"><h2>{esc(sset["ann_title"])} · {esc(slot_day_full(d, lang))}</h2>'
+                            f'<table class="print-table"><thead><tr><th>{esc(t["slot_col_time"])}</th><th>{esc(t["slot_col_room"])}</th>'
+                            f'<th>{esc(t["slot_col_notes"])}</th></tr></thead><tbody>{trs}</tbody></table></div>')
+            known = slot_rooms_known()
+            booked = {kd_norm(r["room"]) for r in taken}
+            missing = [n for k, n in sorted(known.items()) if k not in booked]
+            missing_html = (f'<div class="msg-banner ablauf-missing"><strong>{esc(t["slot_missing"])}</strong> {esc(", ".join(missing))}</div>'
+                            if 0 < len(missing) <= 5 else "")
+            body = (f'<p class="no-print"><a href="/regeln#note-ann-{sset["ann_id"]}">{esc(t["slot_back"])}</a></p>'
+                    f'<p class="no-print ablauf-sub">{esc(sset["ann_title"])} · {len(taken)} {esc(t["slot_count"])}</p>'
+                    f'<div class="no-print admin-btn-row"><button type="button" class="btn-secondary btn-sm js-print">{esc(t["slot_print"])}</button>'
+                    f'<a class="btn-secondary btn-sm" href="/ablauf/{sset["id"]}.csv">{esc(t["slot_excel"])}</a></div>'
+                    f'<p class="no-print edit-hint">{esc(t["slot_done_hint"])}</p>{missing_html}'
+                    f'<div class="no-print">{screen or "<p class=kd-empty>" + esc(t["slot_none_taken"]) + "</p>"}</div>'
+                    f'<div class="print-only">{printed}</div>')
+
+        elif path == "/admin/nachrichten" and is_admin:
+            title = t["msg_inbox"]
+            with db:
+                anon_purge()
+            folder = parse_qs(parsed.query).get("f", ["new"])[0]
+            if folder not in ("new", "todo", "read"):
+                folder = "new"
+            counts = {k: db.execute("SELECT COUNT(*) FROM anon_msgs WHERE status=?", (k,)).fetchone()[0] for k in ("new", "todo", "read")}
+            tabs = "".join(
+                f'<a class="sort-pill{" active" if k == folder else ""}" href="/admin/nachrichten?f={k}">{esc(t["msg_f_" + k])} ({counts[k]})</a>'
+                for k in ("new", "todo", "read"))
+            order = "created_at DESC" if folder != "read" else "status_at DESC"
+            cards = ""
+            for m in db.execute(f"SELECT * FROM anon_msgs WHERE status=? ORDER BY {order}", (folder,)):
+                hidden = f'<input type="hidden" name="id" value="{m["id"]}"><input type="hidden" name="f" value="{folder}">'
+                act = lambda a, label, cls="btn-secondary btn-sm", extra="": form(
+                    "anon-status", hidden + f'<input type="hidden" name="action" value="{a}">' + button(esc(label), cls), extra=extra)
+                if folder == "new":
+                    buttons = act("todo", t["msg_to_todo"], "btn-sm") + act("read", t["msg_to_read"])
+                elif folder == "todo":
+                    buttons = act("done", t["msg_done"], "btn-sm btn-approve")
+                else:
+                    buttons = act("todo", t["msg_to_todo"], "btn-sm")
+                buttons += act("delete", t["remove"], "btn-secondary btn-sm msg-del",
+                               f'onsubmit="return confirm({esc(json.dumps(t["msg_delete_confirm"]))})"')
+                when = datetime.fromtimestamp(m["created_at"]).strftime("%d.%m.%Y")
+                cards += (f'<article class="ann-card msg-card"><div class="ann-meta"><small>{when}</small></div>'
+                          + (f'<p class="ann-body">{linkify(m["body"])}</p>' if m["body"] else "")
+                          + note_photos_html("msg", m["id"]) + f'<div class="msg-actions">{buttons}</div></article>')
+            hint = {"new": "", "todo": t["msg_todo_hint"], "read": t["msg_read_hint"]}[folder]
+            body = (f'<p><a href="/admin">{esc(t["msg_back_admin"])}</a></p><div class="booking-sort-bar">{tabs}</div>'
+                    + (f'<p class="edit-hint">{esc(hint)}</p>' if hint else "")
+                    + (f'<div class="ann-list">{cards}</div>' if cards else f'<p class="kd-empty">{esc(t["msg_empty"])}</p>'))
 
         elif path == "/etagen" or (path.startswith("/etagen/") and path.split("/")[2].isdigit()):
             parts = path.split("/")
@@ -4155,7 +5023,7 @@ class Portal(BaseHTTPRequestHandler):
                                 + cal + actions + "</section>")
 
                     # change history
-                    logs = list(db.execute("SELECT * FROM kd_log WHERE floor=? ORDER BY id DESC LIMIT 15", (f,)))
+                    logs = list(db.execute("SELECT * FROM kd_log WHERE floor=? ORDER BY id DESC LIMIT 5", (f,)))
                     if logs:
                         items = "".join(f'<li><small>{datetime.fromtimestamp(lg["created_at"]).strftime("%d.%m.%Y %H:%M")}</small>'
                                         f'<span>{esc(lg["summary"])}</span></li>' for lg in logs)
@@ -4267,23 +5135,26 @@ class Portal(BaseHTTPRequestHandler):
                                    + kd_pick_html(f, lang, today, weeks)
                                    + f'<div class="kd-swap-actions"><button type="submit" name="action" value="swap">{esc(t["kd_swap_btn"])}</button>'
                                    f'<div class="kd-cover"><label>{esc(t["kd_cover_label"])}<select name="room">{opts}</select></label>'
-                                   f'<button type="submit" name="action" value="cover" class="btn-secondary">{esc(t["kd_cover_btn"])}</button></div></div>',
+                                   f'<button type="submit" name="action" value="cover" class="btn-secondary">{esc(t["kd_cover_btn"])}</button></div></div>'
+                                   f'<div class="kd-offer-actions"><p class="edit-hint">{esc(t["kd_offer_hint"])}</p>'
+                                   f'<button type="submit" name="action" value="offer" class="btn-secondary">{esc(t["kd_offer_btn"])}</button>'
+                                   f'<button type="submit" name="action" value="unoffer" class="btn-secondary">{esc(t["kd_unoffer_btn"])}</button></div>',
                                    extra='class="kd-swap-form"')
                             + more + asset_script("floors.js"))
 
         elif path == "/dienste":
             title = t["house_duties"]
-            body = message_block("duties_intro", lang, can_manage_general, "/dienste")
+            body = message_block("duties_intro", lang, can_duties, "/dienste")
             duty_cards = ""
             for r in db.execute("SELECT * FROM duties ORDER BY duty"):
                 controls = (
                     form("remove-duty", f'<input type="hidden" name="id" value="{r[0]}">' + button(t["remove_entry"]))
-                    if can_manage_general
+                    if can_duties
                     else ""
                 )
                 duty_cards += panel(esc(r[1]), f"<p>{esc(r[2])}</p>" + controls)
             body += duty_cards or f"<p>{t['no_duties']}</p>"
-            if can_manage_general:
+            if can_duties:
                 body += panel(
                     t["add_duty"],
                     form("duty", field(t["duty_label"], "duty") + field(t["contact_label"], "contact") + button(t["save"])),
@@ -4291,7 +5162,11 @@ class Portal(BaseHTTPRequestHandler):
 
         elif path == "/admin" and can_manage_passwords:
             title = t["admin_settings"]
-            body = panel(
+            new_msgs = db.execute("SELECT COUNT(*) FROM anon_msgs WHERE status='new'").fetchone()[0]
+            body = (f'<a class="kd-tile msg-admin-link" href="/admin/nachrichten"><span class="kd-tile-num">✉</span>'
+                    f'<span class="kd-tile-text"><strong>{esc(t["msg_inbox"])}</strong><span class="kd-tile-status">'
+                    f'{esc(t["msg_home_many"].format(n=new_msgs) if new_msgs != 1 else t["msg_home_one"])}</span></span>{CHEVRON}</a>')
+            body += panel(
                 t["change_resident_pw"],
                 form("rotate", field(t["new_shared_pw"], "password", "password", 'minlength="10"') + button(t["change_logout_residents"])),
             )
@@ -4324,12 +5199,24 @@ class Portal(BaseHTTPRequestHandler):
                         f'<input type="hidden" name="name" value="{esc(r[0])}">'
                         + button(esc(r[0]) + f" · {t['revoke_access']}"),
                     )
+            # Section PINs: admins set a new PIN without the old one (e.g. new coordinators, forgotten PIN).
+            pin_rows = "".join(
+                form("section-pin", f'<input type="hidden" name="key" value="{k}"><input type="hidden" name="next" value="/admin">'
+                     f'<div class="sec-admin-row"><span>{esc(t["sec_names"][k])}</span>'
+                     f'<input name="pin" inputmode="numeric" pattern="[0-9]{{4}}" maxlength="4" autocomplete="off" required '
+                     f'class="kd-pin-input" aria-label="{esc(t["sec_new_pin"])}">' + button(t["kd_pin_save"], "btn-sm") + "</div>")
+                for k in SECTIONS)
+            body += (f'<details class="drawer-box"><summary>{esc(t["sec_admin_title"])}</summary><div class="drawer-body">'
+                     f'<p class="edit-hint">{esc(t["sec_admin_hint"])}</p>{pin_rows}</div></details>')
             # Usage numbers last and folded away: only the title shows until it is tapped.
             body += (f'<details class="drawer-box usage-drawer"><summary>{esc(t["usage_title"])}</summary>'
                      f'<div class="drawer-body">{usage_html(t)}</div></details>')
         else:
             return self.reply(t["page_unavailable"], 404)
 
+        for key, base in SECTION_PATHS.items():
+            if path == base:
+                body += self.section_tools_html(key, t, level)
         is_detail = (
             (path.startswith("/objekte/") and path[9:].isdigit())
             or (path.startswith("/gast/") and path[6:].isdigit())
@@ -4359,6 +5246,9 @@ class Portal(BaseHTTPRequestHandler):
         can_manage_guestroom = is_admin
         can_manage_rules_news = is_admin
         can_manage_passwords = is_admin
+        path_section = {"/add-tag": "shelf", "/remove-tag": "shelf", "/add-machine": "laundry", "/edit-machine": "laundry",
+                        "/remove-machine": "laundry", "/remove-duty": "duties", "/duty": "duties",
+                        "/remove-activity-photo": "activities"}
 
         try:
             if path == "/login":
@@ -4488,9 +5378,12 @@ class Portal(BaseHTTPRequestHandler):
                     end_ts = start_ts + dur_secs
                     if end_ts <= now_ts:
                         raise ValueError()
+                    voter = self.voter_id()
+                    if not voter:
+                        voter = new_voter = secrets.token_urlsafe(18)
                     db.execute(
-                        "UPDATE machines SET status='occupied', start_ts=?, end_ts=?, reserved=0, pending_until=0 WHERE id=?",
-                        (start_ts, end_ts, m_id),
+                        "UPDATE machines SET status='occupied', start_ts=?, end_ts=?, reserved=0, pending_until=0, owner=?, res_owner='' WHERE id=?",
+                        (start_ts, end_ts, voter, m_id),
                     )
                     dest = "/wasch"
                 elif path == "/machine-end":
@@ -4518,12 +5411,15 @@ class Portal(BaseHTTPRequestHandler):
                     m = db.execute("SELECT status, reserved FROM machines WHERE id=?", (m_id,)).fetchone()
                     if not m or m["status"] != "occupied" or m["reserved"]:
                         raise ValueError()
-                    db.execute("UPDATE machines SET reserved=1 WHERE id=?", (m_id,))
+                    voter = self.voter_id()
+                    if not voter:
+                        voter = new_voter = secrets.token_urlsafe(18)
+                    db.execute("UPDATE machines SET reserved=1, res_owner=? WHERE id=?", (voter, m_id))
                     dest = "/wasch"
                 elif path == "/machine-unreserve":
                     sync_machines()
                     m_id = int(val("id"))
-                    db.execute("UPDATE machines SET reserved=0 WHERE id=? AND status='occupied'", (m_id,))
+                    db.execute("UPDATE machines SET reserved=0, res_owner='' WHERE id=? AND status='occupied'", (m_id,))
                     dest = "/wasch"
                 # --- Activities, Mini-Activities, Gallery, Notes & Tracker ---
                 elif path == "/add-activity":
@@ -4555,7 +5451,7 @@ class Portal(BaseHTTPRequestHandler):
                     )
                     dest = f"/aktivitaeten/{act_id}"
                 elif path == "/remove-activity-photo":
-                    if not can_manage_general:
+                    if not self.section_ok("activities", level):
                         return self.reply("", 403)
                     photo_id = int(val("id"))
                     act_id = int(val("activity_id"))
@@ -4573,10 +5469,11 @@ class Portal(BaseHTTPRequestHandler):
                     if not photo.startswith(b"\xff\xd8\xff") or not photo.endswith(b"\xff\xd9"):
                         raise ValueError()
                     now_ts = int(time.time())
+                    ev_date, ev_time = parse_event(data)
                     cur = db.execute(
-                        """INSERT INTO mini_activities(activity_id, title, max_participants, image, created_at)
-                           VALUES (?,?,?,?,?)""",
-                        (act_id, m_title, max_p, photo, now_ts),
+                        """INSERT INTO mini_activities(activity_id, title, max_participants, image, created_at, event_date, event_time)
+                           VALUES (?,?,?,?,?,?,?)""",
+                        (act_id, m_title, max_p, photo, now_ts, ev_date, ev_time),
                     )
                     new_mini_id = cur.lastrowid
                     db.execute(
@@ -4602,8 +5499,9 @@ class Portal(BaseHTTPRequestHandler):
                         raise ValueError("body")
                     n_pin = 1 if data.get("pinned", ["0"])[0] == "1" else 0
                     cur = db.execute(
-                        "INSERT INTO mini_notes(mini_id, title, body, pinned, votes, created_at, poll) VALUES (?,?,?,?,0,?,?)",
-                        (m_id, n_title, n_body, n_pin, int(time.time()), parse_poll(data.get("poll", [""])[0])),
+                        "INSERT INTO mini_notes(mini_id, title, body, pinned, votes, created_at, poll, signup) VALUES (?,?,?,?,0,?,?,?)",
+                        (m_id, n_title, n_body, n_pin, int(time.time()), parse_poll(data.get("poll", [""])[0]),
+                         data.get("signup", [""])[0].strip()[:40]),
                     )
                     save_note_photos("mini", cur.lastrowid, n_photos)
                     dest = f"/mini/{m_id}"
@@ -4666,6 +5564,7 @@ class Portal(BaseHTTPRequestHandler):
                     db.execute("DELETE FROM mini_notes WHERE id=? AND mini_id=?", (n_id, m_id))
                     db.execute("DELETE FROM poll_votes WHERE kind IN ('mini','up-mini') AND note_id=?", (n_id,))
                     db.execute("DELETE FROM note_photos WHERE kind='mini' AND note_id=?", (n_id,))
+                    db.execute("DELETE FROM signup_entries WHERE kind='mini' AND note_id=?", (n_id,))
                     dest = f"/mini/{m_id}"
                 elif path == "/mini-budget-settings":
                     m_id = int(val("mini_id"))
@@ -4805,8 +5704,10 @@ class Portal(BaseHTTPRequestHandler):
                         summary = t["kd_log_plan"].format(when=kd_short(start, lang), chain=chain)
                         if removed:
                             summary += " " + t["kd_log_removed"].format(n=len(removed))
+                        db.execute("DELETE FROM kd_log WHERE floor=?", (f,))   # a new plan starts a fresh change list
                         kd_log(f, summary)
                         db.execute("DELETE FROM kd_plans WHERE floor=? AND start >= ?", (f, start.isoformat()))
+                        db.execute("DELETE FROM kd_offers WHERE floor=? AND day >= ?", (f, start.isoformat()))
                         db.execute("INSERT INTO kd_plans(floor, start, names, first, created_at) VALUES (?,?,?,?,?)",
                                    (f, start.isoformat(), json.dumps(names, ensure_ascii=False), first, int(time.time())))
                         for grp, _label in removed:
@@ -4814,9 +5715,11 @@ class Portal(BaseHTTPRequestHandler):
                         kd_assign_colors(f, names)
                         dest = f"/etagen/{f}?m={start:%Y-%m}#kalender"
                     elif path == "/floor-plan-delete":
+                        db.execute("DELETE FROM kd_log WHERE floor=?", (f,))   # deleting the plan starts a fresh change list
                         kd_log(f, t["kd_log_delete"])
                         db.execute("DELETE FROM kd_plans WHERE floor=?", (f,))
                         db.execute("DELETE FROM kd_swaps WHERE floor=?", (f,))
+                        db.execute("DELETE FROM kd_offers WHERE floor=?", (f,))
                     elif path == "/floor-undo":
                         kd_undo(f)
                         dest += "#kalender"
@@ -4834,6 +5737,13 @@ class Portal(BaseHTTPRequestHandler):
                         if any(r is None for r in owner.values()):
                             raise ValueError("days")
                         action = data.get("action", [""])[0]
+                        db.execute("DELETE FROM kd_offers WHERE floor=? AND day < ?", (f, today.isoformat()))
+                        if action in ("offer", "unoffer"):
+                            for d in days:
+                                db.execute("DELETE FROM kd_offers WHERE floor=? AND day=?", (f, d.isoformat()))
+                                if action == "offer":
+                                    db.execute("INSERT INTO kd_offers(floor, day, room) VALUES (?,?,?)", (f, d.isoformat(), owner[d]))
+                            return self.redirect(f"/etagen/{f}?m={days[0]:%Y-%m}#kalender")
                         groups = {}
                         for d in days:
                             groups.setdefault(kd_norm(owner[d]), []).append(d)
@@ -4860,6 +5770,8 @@ class Portal(BaseHTTPRequestHandler):
                         else:
                             raise ValueError()
                         kd_log(f, summary)
+                        for d in target:   # swapped / taken-over days are no longer on offer
+                            db.execute("DELETE FROM kd_offers WHERE floor=? AND day=?", (f, d.isoformat()))
                         grp = (db.execute("SELECT COALESCE(MAX(grp), 0) FROM kd_swaps WHERE floor=?", (f,)).fetchone()[0] or 0) + 1
                         for d, new_room in target.items():
                             old = overrides.get(d.isoformat())
@@ -4893,6 +5805,174 @@ class Portal(BaseHTTPRequestHandler):
                             login_succeeded(ip)
                         salt = secrets.token_hex(8)
                         db.execute("UPDATE floors SET pin=? WHERE id=?", (f"{salt}.{pin_digest(pin, salt)}" if pin else "", f))
+                elif path in ("/doc-add", "/doc-replace", "/doc-rename", "/doc-move", "/doc-delete"):
+                    if not is_admin:
+                        return self.reply("", 403)
+                    now = int(time.time())
+                    if path == "/doc-add":
+                        if db.execute("SELECT COUNT(*) FROM docs").fetchone()[0] >= DOCS_MAX:
+                            raise ValueError("filename")
+                        title_v = val("title", 80)
+                        fname, pdf = pdf_from_form(data)
+                        pos = (db.execute("SELECT COALESCE(MAX(position), 0) FROM docs").fetchone()[0] or 0) + 1
+                        db.execute("INSERT INTO docs(title, filename, data, position, updated_at) VALUES (?,?,?,?,?)",
+                                   (title_v, fname, pdf, pos, now))
+                    else:
+                        doc_id = int(val("id"))
+                        if path == "/doc-replace":
+                            fname, pdf = pdf_from_form(data)
+                            db.execute("UPDATE docs SET filename=?, data=?, updated_at=? WHERE id=?", (fname, pdf, now, doc_id))
+                        elif path == "/doc-rename":
+                            db.execute("UPDATE docs SET title=? WHERE id=?", (val("title", 80), doc_id))
+                        elif path == "/doc-delete":
+                            db.execute("DELETE FROM docs WHERE id=?", (doc_id,))
+                        else:
+                            order = [r[0] for r in db.execute("SELECT id FROM docs ORDER BY position, id")]
+                            if doc_id in order:
+                                i = order.index(doc_id)
+                                j = i - 1 if data.get("dir", [""])[0] == "up" else i + 1
+                                if 0 <= j < len(order):
+                                    order[i], order[j] = order[j], order[i]
+                                for pos, d_id in enumerate(order, 1):
+                                    db.execute("UPDATE docs SET position=? WHERE id=?", (pos, d_id))
+                    dest = "/regeln?docs=1#docs"
+                elif path in ("/signup-save", "/signup-delete"):
+                    kind = val("kind", 4)
+                    note_id = int(val("note_id"))
+                    if kind == "mini":
+                        note = db.execute("SELECT mini_id, signup FROM mini_notes WHERE id=?", (note_id,)).fetchone()
+                        dest = f"/mini/{note['mini_id']}#note-mini-{note_id}" if note else "/"
+                    elif kind == "ann":
+                        note = db.execute("SELECT signup FROM announcements WHERE id=?", (note_id,)).fetchone()
+                        dest = f"/regeln#note-ann-{note_id}"
+                    else:
+                        raise ValueError()
+                    if not note or not note["signup"]:
+                        raise ValueError()
+                    entry_id = data.get("id", [""])[0]
+                    if path == "/signup-delete":
+                        db.execute("DELETE FROM signup_entries WHERE id=? AND kind=? AND note_id=?", (int(entry_id), kind, note_id))
+                    else:
+                        name = val("name", 40)
+                        answer = data.get("answer", [""])[0].strip()[:120]
+                        if entry_id:
+                            db.execute("UPDATE signup_entries SET name=?, answer=? WHERE id=? AND kind=? AND note_id=?",
+                                       (name, answer, int(entry_id), kind, note_id))
+                        else:
+                            if db.execute("SELECT COUNT(*) FROM signup_entries WHERE kind=? AND note_id=?", (kind, note_id)).fetchone()[0] >= 200:
+                                raise ValueError()
+                            voter = self.voter_id()
+                            if not voter:
+                                voter = new_voter = secrets.token_urlsafe(18)
+                            db.execute("INSERT INTO signup_entries(kind, note_id, name, answer, owner, created_at) VALUES (?,?,?,?,?,?)",
+                                       (kind, note_id, name, answer, voter, int(time.time())))
+                elif path in ("/slot-take", "/slot-free", "/slot-done"):
+                    slot_id = int(val("id"))
+                    row = db.execute("SELECT s.*, ss.ann_id, ss.minutes FROM slots s JOIN slot_sets ss ON s.set_id = ss.id WHERE s.id=?",
+                                     (slot_id,)).fetchone()
+                    if not row:
+                        raise ValueError()
+                    dest = f"/regeln#note-ann-{row['ann_id']}"
+                    voter = self.voter_id()
+                    if path == "/slot-take":
+                        room = " ".join(data.get("room", [""])[0].split())
+                        if not room or len(room) > 12:
+                            raise ValueError("slot_room_missing")
+                        if slot_is_past(row["day"], row["start"], row["minutes"], datetime.now()):
+                            raise ValueError("slot_taken")
+                        if not voter:
+                            voter = new_voter = secrets.token_urlsafe(18)
+                        if row["room"] and row["owner"] != voter:
+                            raise ValueError("slot_taken")
+                        for other in db.execute("SELECT * FROM slots WHERE set_id=? AND room != '' AND id != ?", (row["set_id"], slot_id)):
+                            if kd_norm(other["room"]) == kd_norm(room) and other["owner"] != voter:
+                                raise ValueError("slot_room")
+                        # one slot per phone and room: taking another one moves it
+                        db.execute("UPDATE slots SET room='', owner='', done=0 WHERE set_id=? AND owner=? AND id != ?", (row["set_id"], voter, slot_id))
+                        db.execute("UPDATE slots SET room=?, owner=?, done=0 WHERE id=?", (room, voter, slot_id))
+                        extra_cookies.append(f"slotroom={quote(room, safe='')}; HttpOnly; SameSite=Strict; Path=/; Max-Age=31536000")
+                    elif path == "/slot-free":
+                        if not (is_admin or (voter and row["owner"] == voter)
+                                or kd_norm(data.get("room", [""])[0]) == kd_norm(row["room"])):
+                            raise ValueError("slot_room_wrong")
+                        db.execute("UPDATE slots SET room='', owner='', done=0 WHERE id=?", (slot_id,))
+                        if is_admin and data.get("next", [""])[0] == "ablauf":
+                            dest = f"/ablauf/{row['set_id']}"
+                    else:
+                        if not is_admin:
+                            return self.reply("", 403)
+                        db.execute("UPDATE slots SET done = 1 - done WHERE id=?", (slot_id,))
+                        dest = f"/ablauf/{row['set_id']}#slot-{slot_id}"
+                elif path == "/mini-date":
+                    m_id = int(val("mini_id"))
+                    if not db.execute("SELECT 1 FROM mini_activities WHERE id=? AND activity_id > 0 AND deleted_at = 0", (m_id,)).fetchone():
+                        raise ValueError()
+                    ev_date, ev_time = ("", "") if data.get("action", [""])[0] == "clear" else parse_event(data)
+                    db.execute("UPDATE mini_activities SET event_date=?, event_time=?, keep=0 WHERE id=?", (ev_date, ev_time, m_id))
+                    dest = f"/mini/{m_id}"
+                elif path == "/mini-restore":
+                    if not self.section_ok("activities", level):
+                        return self.reply("", 403)
+                    m_id = int(val("id"))
+                    db.execute("UPDATE mini_activities SET deleted_at=0, keep=1 WHERE id=?", (m_id,))
+                    dest = f"/mini/{m_id}"
+                elif path == "/anon-send":
+                    photos = parse_note_photos(data)
+                    text = data.get("body", [""])[0].strip()
+                    if len(text) > 3000 or not (text or photos):
+                        raise ValueError("body")
+                    voter = self.voter_id()
+                    if not voter:
+                        voter = new_voter = secrets.token_urlsafe(18)
+                    if not anon_rate_ok([voter, self.client_ip()]):
+                        raise ValueError("msg_limit")
+                    now = int(time.time())
+                    cur = db.execute("INSERT INTO anon_msgs(body, status, created_at, status_at) VALUES (?, 'new', ?, ?)", (text, now, now))
+                    save_note_photos("msg", cur.lastrowid, photos)
+                    dest = "/nachricht?gesendet=1"
+                elif path == "/anon-status":
+                    if not is_admin:
+                        return self.reply("", 403)
+                    msg_id = int(val("id"))
+                    action = val("action", 10)
+                    if action in ("done", "delete"):
+                        anon_delete(msg_id)
+                    elif action in ("todo", "read"):
+                        db.execute("UPDATE anon_msgs SET status=?, status_at=? WHERE id=?", (action, int(time.time()), msg_id))
+                    else:
+                        raise ValueError()
+                    folder = data.get("f", ["new"])[0]
+                    dest = f"/admin/nachrichten?f={folder if folder in ('new', 'todo', 'read') else 'new'}"
+                elif path in ("/section-unlock", "/section-pin", "/section-lock"):
+                    key = val("key", 20)
+                    if key not in SECTIONS or not can_manage_general:
+                        raise ValueError()
+                    nxt = data.get("next", [""])[0]
+                    dest = nxt if nxt.startswith("/") and not nxt.startswith("//") else SECTION_PATHS[key]
+                    pin = data.get("pin", [""])[0].strip()
+                    if path == "/section-lock":
+                        extra_cookies.append(f"sp_{key}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0")
+                    elif path == "/section-unlock":
+                        ip = self.client_ip()
+                        if not login_wait(ip) and pin_matches(section_pin(key), pin):
+                            login_succeeded(ip)
+                            extra_cookies.append(f"sp_{key}={section_pass(key)}; HttpOnly; SameSite=Strict; Path=/; Max-Age=31536000")
+                        else:
+                            login_failed(ip)
+                            raise ValueError("pin_wrong")
+                    else:  # change the section PIN: Coordinators need the old PIN, admins do not
+                        if not re.fullmatch(r"[0-9]{4}", pin):
+                            raise ValueError("pin")
+                        if not is_admin:
+                            ip = self.client_ip()
+                            if login_wait(ip) or not pin_matches(section_pin(key), data.get("old_pin", [""])[0].strip()):
+                                login_failed(ip)
+                                raise ValueError("pin_old")
+                            login_succeeded(ip)
+                        salt = secrets.token_hex(8)
+                        db.execute("UPDATE section_pins SET pin=? WHERE key=?", (f"{salt}.{pin_digest(pin, salt)}", key))
+                        if not is_admin:   # the coordinator who changed it stays unlocked on this phone
+                            extra_cookies.append(f"sp_{key}={section_pass(key)}; HttpOnly; SameSite=Strict; Path=/; Max-Age=31536000")
                 elif path == "/save-setting":
                     key = val("key", 60)
                     if key not in DEFAULT_SETTINGS:
@@ -4900,6 +5980,8 @@ class Portal(BaseHTTPRequestHandler):
                     if key in ADMIN_ONLY_SETTINGS and not is_admin:
                         return self.reply("", 403)
                     if key in GENERAL_SETTINGS and not can_manage_general:
+                        return self.reply("", 403)
+                    if key in SECTION_SETTINGS and not self.section_ok(SECTION_SETTINGS[key], level):
                         return self.reply("", 403)
                     if key == "shelf_max_days":
                         days_val = int(val("en", 10))
@@ -4922,7 +6004,7 @@ class Portal(BaseHTTPRequestHandler):
 
                 # --- General Management Sectors (Admin + Dienstleiter) ---
                 elif path in ("/add-tag", "/remove-tag", "/add-machine", "/edit-machine", "/remove-machine", "/remove-duty", "/duty"):
-                    if not can_manage_general:
+                    if not self.section_ok(path_section[path], level):
                         return self.reply("", 403)
                     if path == "/add-tag":
                         en_label = val("en", 50)
@@ -5055,10 +6137,12 @@ class Portal(BaseHTTPRequestHandler):
                             raise ValueError("body")
                         a_pin = 1 if data.get("pinned", ["0"])[0] == "1" else 0
                         cur = db.execute(
-                            "INSERT INTO announcements(title, body, pinned, created_at, poll) VALUES (?,?,?,?,?)",
-                            (a_title, a_body, a_pin, int(time.time()), parse_poll(data.get("poll", [""])[0])),
+                            "INSERT INTO announcements(title, body, pinned, created_at, poll, signup) VALUES (?,?,?,?,?,?)",
+                            (a_title, a_body, a_pin, int(time.time()), parse_poll(data.get("poll", [""])[0]),
+                             data.get("signup", [""])[0].strip()[:40]),
                         )
                         save_note_photos("ann", cur.lastrowid, a_photos)
+                        slots_create(cur.lastrowid, data)
                         dest = "/regeln"
                     elif path == "/toggle-pin-announcement":
                         a_id = int(val("id"))
@@ -5068,6 +6152,8 @@ class Portal(BaseHTTPRequestHandler):
                         db.execute("DELETE FROM announcements WHERE id=?", (int(val("id")),))
                         db.execute("DELETE FROM poll_votes WHERE kind IN ('ann','up-ann') AND note_id=?", (int(val("id")),))
                         db.execute("DELETE FROM note_photos WHERE kind='ann' AND note_id=?", (int(val("id")),))
+                        slots_delete_for(int(val("id")))
+                        db.execute("DELETE FROM signup_entries WHERE kind='ann' AND note_id=?", (int(val("id")),))
                         dest = "/regeln"
                     elif path == "/upload-rules-pdf":
                         fname = val("filename", 140)

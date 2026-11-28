@@ -56,6 +56,19 @@ Signed in as `leitung`, open **Passwörter & Zugang**. The **Nutzung** box shows
 (sign-ins, laundry starts, shelf items, bookings, notes). Use them to show whether the portal is used,
 e.g. before asking for paid hosting.
 
+### Section PINs (coordinator tools)
+
+Coordinator tools of Waschmaschinen, Tauschschrank, Aktivitäten and Hausdienste each need a section PIN
+(start: **1111**). Coordinators unlock with "Koordination freischalten" (the phone remembers it) and change the
+PIN there with the old one. **New coordinators or a forgotten PIN:** sign in as `leitung` →
+Passwörter & Zugang → **Bereichs-PINs** → enter a new PIN for the section (no old PIN needed).
+
+### Anonymous messages
+
+Residents send them via "Nachricht an die Verwaltung". Admins see them under Passwörter & Zugang →
+**Nachrichten** (and as a card on the home page): Neu, To-do (deleted automatically after 3 months),
+Gelesen (deleted after 1 day).
+
 ### Floor PINs (Etagen)
 
 Floors start without a PIN. A floor coordinator sets one inside the floor under **Einstellungen der Etage**;
