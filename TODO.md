@@ -57,7 +57,7 @@ Ideas and agreed changes that are not built yet. Collected here so several can b
   - One-off swaps after a new plan's start date are re-checked by **name** (case/space-insensitive): still
     fitting → kept; not fitting → removed. The preview lists both before saving.
   - Colours follow the room name everywhere (also in a new plan). The first day of each duty run shows the name.
-  - "Heute" marked. "Nächste Wochen" list under the calendar (KW 49: 503 · KW 50: 504 · …).
+  - "Heute" marked. No "next weeks" list and no week numbers (KW) anywhere: the calendar alone, kept uncluttered.
   - Change list with **Rückgängig** (undo); deleting/replacing the whole plan only after a clear confirmation.
 
   **Mein Zimmer + home page**
