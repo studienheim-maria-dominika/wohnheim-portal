@@ -80,7 +80,8 @@ DEFAULT_SETTINGS = {
 }
 
 
-ADMIN_ONLY_SETTINGS = {"mini_notes_hint", "calendar_hint", "guest_rules", "booking_thanks", "house_rules_text"}
+ADMIN_ONLY_SETTINGS = {"mini_notes_hint", "calendar_hint", "guest_rules", "booking_thanks", "house_rules_text",
+                       "duties_intro"}
 
 
 GENERAL_SETTINGS = set(DEFAULT_SETTINGS.keys()) - ADMIN_ONLY_SETTINGS
@@ -358,6 +359,8 @@ TEXT = {
         "remove_entry": "Remove entry",
         "no_duties": "No house duties are currently listed.",
         "add_duty": "Add a duty",
+        "edit_duty_btn": "Edit",
+        "remove_duty_confirm": "Remove this entry from the house duties?",
         "duty_label": "Duty",
         "contact_label": "Contact person and how to reach them",
         "save": "Save",
@@ -658,6 +661,8 @@ TEXT = {
         "remove_entry": "Eintrag entfernen",
         "no_duties": "Derzeit sind keine Hausdienste eingetragen.",
         "add_duty": "Dienst eintragen",
+        "edit_duty_btn": "Bearbeiten",
+        "remove_duty_confirm": "Diesen Eintrag aus den Hausdiensten entfernen?",
         "duty_label": "Dienst",
         "contact_label": "Ansprechperson und Kontaktweg",
         "save": "Save",

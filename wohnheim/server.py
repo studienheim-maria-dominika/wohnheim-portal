@@ -343,7 +343,6 @@ class Portal(BaseHTTPRequestHandler):
         can_shelf = self.section_ok("shelf", level)
         can_laundry = self.section_ok("laundry", level)
         can_act = self.section_ok("activities", level)
-        can_duties = self.section_ok("duties", level)
 
         if path == "/app":
             return self.reply(page(t["install_title"], install_page_html(t), lang=lang, current_path=path,
@@ -458,7 +457,7 @@ class Portal(BaseHTTPRequestHandler):
             parsed=parsed, path=path, lang=lang, t=t, role=role, level=level, is_admin=is_admin,
             can_manage_general=can_manage_general, can_manage_guestroom=can_manage_guestroom,
             can_manage_rules_news=can_manage_rules_news, can_manage_passwords=can_manage_passwords,
-            can_shelf=can_shelf, can_laundry=can_laundry, can_act=can_act, can_duties=can_duties, nav=nav,
+            can_shelf=can_shelf, can_laundry=can_laundry, can_act=can_act, nav=nav,
             section=section, links=links, tabbar=tabbar, full_current_path=full_current_path
         )
         # Which section answers: each address belongs to one function in wohnheim/sections/.
@@ -547,7 +546,7 @@ class Portal(BaseHTTPRequestHandler):
         can_manage_rules_news = is_admin
         can_manage_passwords = is_admin
         path_section = {"/add-tag": "shelf", "/remove-tag": "shelf", "/add-machine": "laundry", "/edit-machine": "laundry",
-                        "/remove-machine": "laundry", "/remove-duty": "duties", "/duty": "duties",
+                        "/remove-machine": "laundry",
                         "/remove-activity-photo": "activities"}
 
         try:
@@ -688,6 +687,8 @@ class Portal(BaseHTTPRequestHandler):
                     handler = duties.remove_duty
                 elif path == "/duty":
                     handler = duties.duty
+                elif path == "/duty-edit":
+                    handler = duties.duty_edit
                 elif path in ("/booking-payment", "/approve-booking", "/reject-booking", "/add-room", "/edit-room", "/remove-room"):
                     handler = guestroom.guestroom_admin_action
                 elif path == "/announcement-vote":

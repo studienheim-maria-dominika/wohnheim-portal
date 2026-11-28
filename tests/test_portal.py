@@ -525,17 +525,46 @@ class T10_AnonymousMessages(unittest.TestCase):
 
 # --------------------------------------------------------------------------------------------------
 class T11_HouseDuties(unittest.TestCase):
+    """A contact list: everyone reads, coordinators add and edit (no PIN), only admins remove."""
+
     def test_list_shows_duties(self):
         self.assertIn("Pflanzendienst", Phone("residents").get("/dienste")[2])
 
-    def test_coordinator_adds_and_admin_removes(self):
-        c = Phone("dienstleiter")
-        c.unlock("duties")
+    def test_residents_only_read(self):
+        r = Phone("residents")
+        page = r.get("/dienste")[2]
+        for action in ("/duty", "/duty-edit", "/remove-duty"):
+            self.assertNotIn(f'action="{action}"', page)
+        d_id = q1("SELECT id FROM duties ORDER BY id")
+        self.assertEqual(r.post("/duty", duty="X", contact="Y")[0], 403)
+        self.assertEqual(r.post("/duty-edit", id=d_id, duty="X", contact="Y")[0], 403)
+        self.assertEqual(r.post("/remove-duty", id=d_id)[0], 403)
+
+    def test_coordinator_adds_and_edits_without_pin_admin_removes(self):
+        c = Phone("dienstleiter")   # no section PIN entered
+        page = c.get("/dienste")[2]
+        self.assertIn('action="/duty"', page)
+        self.assertNotIn('action="/remove-duty"', page)
+        self.assertNotIn("sec-lock", page)   # no "unlock coordination" box on this page
         self.assertEqual(c.post("/duty", duty="Mülldienst", contact="Lea, Zimmer 204")[0], 303)
         d_id = q1("SELECT id FROM duties WHERE duty='Mülldienst'")
-        self.assertIn("Lea, Zimmer 204", Phone("residents").get("/dienste")[2])
-        self.assertEqual(Phone("leitung").post("/remove-duty", id=d_id)[0], 303)
+        self.assertEqual(c.post("/duty-edit", id=d_id, duty="Mülldienst", contact="Lea, Zimmer 210")[0], 303)
+        self.assertIn("Lea, Zimmer 210", Phone("residents").get("/dienste")[2])
+        self.assertEqual(c.post("/remove-duty", id=d_id)[0], 403)
+        admin = Phone("leitung")
+        self.assertIn('action="/remove-duty"', admin.get("/dienste")[2])
+        self.assertEqual(admin.post("/remove-duty", id=d_id)[0], 303)
         self.assertEqual(q1("SELECT COUNT(*) FROM duties WHERE id=?", d_id), 0)
+
+    def test_intro_text_only_for_admin(self):
+        self.assertEqual(Phone("dienstleiter").post("/save-setting", key="duties_intro", en="x", de="x")[0], 403)
+        self.assertEqual(Phone("leitung").post("/save-setting", key="duties_intro", en="Who to ask", de="Wen fragen",
+                                               next="/dienste")[0], 303)
+        self.assertIn("Wen fragen", Phone("residents").get("/dienste")[2])
+
+    def test_no_house_duties_pin_on_admin_page(self):
+        page = Phone("leitung").get("/admin")[2]
+        self.assertNotIn('name="key" value="duties"', page)
 
 
 # --------------------------------------------------------------------------------------------------

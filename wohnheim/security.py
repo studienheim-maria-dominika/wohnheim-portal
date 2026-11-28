@@ -143,17 +143,17 @@ class SessionStore:
 sessions = SessionStore()
 
 
-SECTIONS = ("laundry", "shelf", "activities", "duties")
+# House duties have no PIN: it is a contact list that coordinators keep up to date themselves.
+SECTIONS = ("laundry", "shelf", "activities")
 
 
-SECTION_PATHS = {"laundry": "/wasch", "shelf": "/objekte", "activities": "/aktivitaeten", "duties": "/dienste"}
+SECTION_PATHS = {"laundry": "/wasch", "shelf": "/objekte", "activities": "/aktivitaeten"}
 
 
 SECTION_SETTINGS = {
     "shelf_intro": "shelf", "post_item_hint": "shelf", "shelf_max_days": "shelf",
     "laundry_rules": "laundry", "laundry_grace_mins": "laundry",
     "activities_intro": "activities", "activity_gallery_hint": "activities",
-    "duties_intro": "duties",
 }
 
 
