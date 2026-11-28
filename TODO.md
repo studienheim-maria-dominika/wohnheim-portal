@@ -32,9 +32,10 @@ Ideas and agreed changes that are not built yet. Collected here so several can b
     anything immediately.
   - **No replies, no tickets or codes** (decided): changes should appear naturally, not as visible
     "message received" answers, so nobody feels watched.
-  - **Open questions:**
-    1. Who sees the inbox: all admin accounts, or only `leitung` (Kerstin)?
-    2. Where is the entry point for residents: "Mehr" menu + a tile under "Alle Bereiche" on the home page?
+  - **Who sees the inbox (decided):** all admin accounts (in practice Kerstin; the other admin accounts are
+    for emergencies).
+  - **Open question:** where is the entry point for residents: "Mehr" menu + a tile under "Alle Bereiche" on
+    the home page?
 
 ## Done (launched 28.11.2026)
 
