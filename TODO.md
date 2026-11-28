@@ -14,6 +14,16 @@ Ideas and agreed changes that are not built yet. Collected here so several can b
     with "Letzte Änderung rückgängig" (otherwise a mistaken delete could not be reversed).
   - No time-based deletion.
 
+- **Floor calendar: "Tausch anbieten" (offer to swap).**
+  Good faith: whoever offers selects their own days.
+  - On the "Einmal tauschen" page: select days as usual → third button **"Tausch anbieten"** saves the offer.
+  - Offered days get a **small yellow dot** in the calendar cell (same yellow as the machines' "reserviert"
+    tag), on the floor calendar and the swap page; legend entry "Tausch angeboten". Others see the room from
+    the day's colour/label and contact them in person.
+  - Remove: select the days → **"Angebot zurücknehmen"**; removed automatically when those days are swapped or
+    taken over, when they are in the past, or when a new plan gives the days to another room.
+  - No comment field (kept minimal). Offers are not listed in "Änderungen" (only real changes are).
+
 - **Anonymous message to the administration ("Nachricht an die Verwaltung").**
   Residents often do not speak up when they fear being judged.
   - **Sending (residents):** a page with text, photos (up to 4, like notes) or both, and "Senden".
