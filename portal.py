@@ -3811,10 +3811,13 @@ class Portal(BaseHTTPRequestHandler):
                 row = db.execute("SELECT filename, data FROM docs WHERE id=?", (int(path[10:]),)).fetchone()
             if not row or not row["data"]:
                 return self.reply(t["page_unavailable"], 404)
-            fname = (row["filename"] or "Hausordnung.pdf").replace('"', "")
+            fname = "".join(c for c in (row["filename"] or "Hausordnung.pdf") if c >= " " and c not in '"\\')
+            # Header lines only carry plain Latin-1 text: send a simple fallback name plus the exact name (RFC 6266),
+            # so a file called e.g. "Mülltrennung – Plan.pdf" still opens instead of breaking the reply.
+            plain = fname.encode("latin-1", "replace").decode("latin-1").replace("?", "_")
             self.send_response(200)
             self.send_header("Content-Type", "application/pdf")
-            self.send_header("Content-Disposition", f'inline; filename="{fname}"')
+            self.send_header("Content-Disposition", f'inline; filename="{plain}"; filename*=UTF-8\'\'{quote(fname)}')
             self.send_header("Content-Length", str(len(row["data"])))
             self.send_header("Cache-Control", "no-store")
             self.send_header("X-Content-Type-Options", "nosniff")

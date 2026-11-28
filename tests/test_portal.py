@@ -1,0 +1,597 @@
+"""Automatic checks for the portal. Run from the project folder:
+
+    py -m unittest            (Windows)
+    python3 -m unittest       (macOS / Linux)
+
+Each run starts a fresh copy of the portal in a temporary folder (its own empty database and new passwords),
+uses it the way a phone would (log in, open pages, send forms), and deletes the copy afterwards.
+Your demo.sqlite3 is never touched. "OK" at the end means everything checked still works.
+Only Python is needed, no extra packages.
+"""
+import base64
+import http.cookiejar
+import itertools
+import json
+import os
+import re
+import shutil
+import socket
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+import urllib.error
+import urllib.parse
+import urllib.request
+from datetime import date, timedelta
+from pathlib import Path
+
+PROJECT = Path(__file__).resolve().parent.parent
+# A tiny valid JPEG (1x1 pixel), used wherever a form needs a photo.
+JPEG = base64.b64encode(bytes.fromhex(
+    "ffd8ffe000104a46494600010100000100010000ffdb004300080606070605080707070909080a0c140d0c0b0b0c1912130f141d1a1f1e1d1a1c1c"
+    "20242e2720222c231c1c2837292c30313434341f27393d38323c2e333432ffc0000b080001000101011100ffc4001f00000105010101010101000000"
+    "00000000000102030405060708090a0bffc400b5100002010303020403050504040000017d01020300041105122131410613516107227114328191a1"
+    "082342b1c11552d1f02433627282090a161718191a25262728292a3435363738393a434445464748494a535455565758595a636465666768696a7374"
+    "75767778797a838485868788898a92939495969798999aa2a3a4a5a6a7a8a9aab2b3b4b5b6b7b8b9bac2c3c4c5c6c7c8c9cad2d3d4d5d6d7d8d9dae1"
+    "e2e3e4e5e6e7e8e9eaf1f2f3f4f5f6f7f8f9faffda0008010100003f00fbd3ffd9")).decode()
+PDF = base64.b64encode(b"%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n").decode()
+
+_server = None
+_tmp = None
+BASE = ""
+PASSWORDS = {}
+_ip_counter = itertools.count(1)
+
+
+def _free_port():
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def setUpModule():
+    global _server, _tmp, BASE
+    _tmp = tempfile.mkdtemp(prefix="portal-test-")
+    app = Path(_tmp) / "app"
+    shutil.copytree(PROJECT, app, ignore=shutil.ignore_patterns(
+        ".git", "*.sqlite3", "*.sqlite3-journal", "backups", "tests", "__pycache__", ".venv", "DEMO.md"))
+    port = _free_port()
+    env = dict(os.environ, PORTAL_TRUST_PROXY="1", PYTHONUNBUFFERED="1", PYTHONIOENCODING="utf-8")
+    _server = subprocess.Popen([sys.executable, "portal.py", "--no-browser", "--port", str(port)], cwd=app, env=env,
+                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8")
+    deadline = time.time() + 30
+    while time.time() < deadline:
+        line = _server.stdout.readline()
+        if not line:
+            break
+        m = re.match(r"(residents|dienstleiter|leitung) password: (\S+)", line)
+        if m:
+            PASSWORDS[m.group(1)] = m.group(2)
+        if line.startswith("Portal running"):
+            break
+    if len(PASSWORDS) != 3:
+        tearDownModule()
+        raise RuntimeError("The portal did not start. Try `py portal.py` to see the error.")
+    BASE = "http://127.0.0.1:%d" % port
+
+
+def tearDownModule():
+    if _server:
+        _server.terminate()
+        try:
+            _server.wait(10)
+        except subprocess.TimeoutExpired:
+            _server.kill()
+        if _server.stdout:
+            _server.stdout.close()
+    if _tmp:
+        shutil.rmtree(_tmp, ignore_errors=True)
+
+
+def db():
+    con = sqlite3.connect(Path(_tmp) / "app" / "demo.sqlite3", timeout=15)
+    con.row_factory = sqlite3.Row
+    return con
+
+
+def q(sql, *args):
+    con = db()
+    try:
+        return con.execute(sql, args).fetchall()
+    finally:
+        con.close()
+
+
+def q1(sql, *args):
+    rows = q(sql, *args)
+    return rows[0][0] if rows else None
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+class Phone:
+    """One browser/phone: keeps its own cookies and pretends to have its own internet address."""
+
+    def __init__(self, role=None, lang="de"):
+        self.jar = http.cookiejar.CookieJar()
+        self.opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(self.jar), _NoRedirect)
+        self.ip = "10.0.%d.%d" % divmod(next(_ip_counter), 250)
+        self.lang = lang
+        if role:
+            self.login(role)
+
+    def _open(self, req):
+        req.add_header("X-Forwarded-For", self.ip)
+        req.add_header("Accept-Language", self.lang)
+        try:
+            with self.opener.open(req, timeout=20) as r:
+                return r.status, r.headers, r.read()
+        except urllib.error.HTTPError as e:
+            return e.code, e.headers, e.read()
+
+    def get(self, path):
+        status, headers, body = self._open(urllib.request.Request(BASE + path))
+        return status, headers, body.decode("utf-8", "replace") if "text" in headers.get("Content-Type", "") else body
+
+    def post(self, path, origin=True, **fields):
+        data = urllib.parse.urlencode([(k, v) for k, vs in fields.items()
+                                       for v in (vs if isinstance(vs, (list, tuple)) else [vs])]).encode()
+        req = urllib.request.Request(BASE + path, data=data, method="POST")
+        req.add_header("Content-Type", "application/x-www-form-urlencoded")
+        if origin:
+            req.add_header("Origin", BASE)
+        status, headers, _ = self._open(req)
+        return status, headers.get("Location", "")
+
+    def login(self, role, password=None):
+        status, _ = self.post("/login", account=role, password=password or PASSWORDS[role])
+        assert status == 303, f"login as {role} failed ({status})"
+
+    def unlock(self, section, pin="1111"):
+        return self.post("/section-unlock", key=section, pin=pin, next="/")[0]
+
+
+# --------------------------------------------------------------------------------------------------
+class T01_LoginAndAccess(unittest.TestCase):
+    def test_login_pages_open_without_account(self):
+        for path in ("/", "/dienstleiter", "/admin", "/app"):
+            self.assertEqual(Phone().get(path)[0], 200, path)
+
+    def test_everything_else_needs_login(self):
+        for path in ("/wasch", "/objekte", "/gast", "/dienste", "/regeln", "/aktivitaeten", "/etagen", "/etagen/2",
+                     "/nachricht", "/admin/nachrichten", "/dokument/1", "/note-foto/1", "/act-foto/1"):
+            self.assertEqual(Phone().get(path)[0], 403, path)
+
+    def test_static_files(self):
+        p = Phone()
+        for path in ("/static/style.css", "/static/app.js", "/static/photo.js", "/manifest.webmanifest", "/sw.js",
+                     "/robots.txt", "/favicon.ico", "/apple-touch-icon.png"):
+            self.assertEqual(p.get(path)[0], 200, path)
+        self.assertEqual(p.get("/static/../portal.py")[0], 404)
+
+    def test_each_role_can_log_in_and_out(self):
+        for role in PASSWORDS:
+            p = Phone(role)
+            self.assertEqual(p.get("/wasch")[0], 200, role)
+            self.assertEqual(p.post("/logout")[0], 303)
+            self.assertEqual(p.get("/wasch")[0], 403, role)
+
+    def test_wrong_password_is_refused(self):
+        self.assertEqual(Phone().post("/login", account="leitung", password="wrong")[0], 403)
+
+    def test_too_many_wrong_passwords_pause_logins(self):
+        p = Phone()
+        codes = [p.post("/login", account="leitung", password="wrong%d" % i)[0] for i in range(8)]
+        self.assertEqual(codes[:6], [403] * 6)
+        self.assertEqual(codes[6:], [429, 429])
+        # Pretending to be someone else in the first address entry does not help (the proxy's own entry counts).
+        p2 = Phone()
+        p2.ip = "1.2.3.4, " + p.ip
+        self.assertEqual(p2.post("/login", account="leitung", password="wrong")[0], 429)
+
+    def test_forms_from_other_websites_are_refused(self):
+        p = Phone("residents")
+        self.assertEqual(p.post("/logout", origin=False)[0], 403)
+        req = urllib.request.Request(BASE + "/logout", data=b"", method="POST")
+        req.add_header("Origin", "https://evil.example")
+        self.assertEqual(p._open(req)[0], 403)
+
+    def test_unknown_host_names_are_refused(self):
+        req = urllib.request.Request(BASE + "/")
+        req.add_header("Host", "evil.example")
+        self.assertEqual(Phone()._open(req)[0], 403)
+
+    def test_language_switch_stays_on_this_site(self):
+        p = Phone()
+        self.assertTrue(p.get("/lang?set=en&next=/wasch")[1]["Location"].endswith("/wasch"))
+        for bad in ("//evil.example", "/%5Cevil.example", "https://evil.example"):
+            self.assertEqual(p.get("/lang?set=en&next=" + bad)[1]["Location"], "/", bad)
+
+    def test_security_headers(self):
+        _, headers, _ = Phone().get("/")
+        self.assertIn("default-src 'self'", headers["Content-Security-Policy"])
+        self.assertEqual(headers["X-Frame-Options"], "DENY")
+        self.assertEqual(headers["X-Content-Type-Options"], "nosniff")
+
+
+# --------------------------------------------------------------------------------------------------
+class T02_AllPagesOpen(unittest.TestCase):
+    """Every page each role can reach opens without an error, in German and English."""
+
+    PAGES = ["/", "/regeln", "/gast", "/dienste", "/aktivitaeten", "/aktivitaeten?view=soon", "/aktivitaeten?view=new",
+             "/wasch", "/objekte", "/etagen", "/etagen/2", "/etagen/3/plan", "/etagen/4?m=2027-01", "/nachricht", "/app"]
+
+    def check(self, role, extra=()):
+        for lang in ("de", "en"):
+            p = Phone(role, lang=lang)
+            for path in self.PAGES + list(extra):
+                status, headers, body = p.get(path)
+                self.assertEqual(status, 200, f"{role} {lang} {path}")
+                self.assertIn("text/html", headers["Content-Type"])
+                self.assertIn("</html>", body, f"{role} {lang} {path}")
+
+    def test_residents(self):
+        self.check("residents")
+        self.assertIn(Phone("residents").get("/admin/nachrichten")[0], (403, 404))
+
+    def test_dienstleiter(self):
+        self.check("dienstleiter")
+
+    def test_leitung(self):
+        self.check("leitung", ["/admin", "/admin/nachrichten", "/admin/nachrichten?f=todo", "/gast?sort=latest"])
+
+    def test_links_on_pages_work(self):
+        """Follow every link on the main pages (as admin, who sees the most) and expect no broken ones."""
+        p = Phone("leitung")
+        seen, todo = set(), ["/"]
+        while todo and len(seen) < 80:
+            path = todo.pop(0)
+            if path in seen:
+                continue
+            seen.add(path)
+            status, headers, body = p.get(path)
+            self.assertIn(status, (200, 304), path)
+            if "text/html" in headers.get("Content-Type", ""):
+                for link in re.findall(r'href="(/[^"#]*)', body):
+                    link = link.replace("&amp;", "&")
+                    if not re.search(r"logout|/lang\?|\.pdf|/dokument/|xlsx|/static/", link):
+                        todo.append(link)
+        self.assertGreater(len(seen), 15)
+
+
+# --------------------------------------------------------------------------------------------------
+class T03_Permissions(unittest.TestCase):
+    """Residents cannot use coordinator or admin tools, coordinators cannot use admin tools."""
+
+    ADMIN_ONLY = ["/add-announcement", "/remove-announcement", "/add-room", "/edit-room", "/remove-room",
+                  "/approve-booking", "/reject-booking", "/booking-payment", "/doc-add", "/doc-delete", "/doc-rename",
+                  "/upload-rules-pdf", "/remove-rules-pdf", "/toggle-pin-announcement", "/announcement-edit",
+                  "/anon-status", "/rotate", "/rotate-dienstleiter", "/password", "/add", "/revoke"]
+    SECTION_TOOLS = ["/add-machine", "/edit-machine", "/remove-machine", "/add-tag", "/remove-tag",
+                     "/remove-activity", "/activity-restore", "/mini-restore", "/remove-activity-photo"]
+
+    FIELDS = dict(id="1", key="house_rules_text", en="x", de="x", name="tester", password="x" * 12, old="x",
+                  title="x", body="x", floor="2", max_guests="2", price="10", image=JPEG, kind="washer", paid="1",
+                  en_label="x", de_label="x")
+
+    def test_residents_blocked_from_admin_and_section_tools(self):
+        p = Phone("residents")
+        for path in self.ADMIN_ONLY + self.SECTION_TOOLS:
+            self.assertEqual(p.post(path, **self.FIELDS)[0], 403, path)
+
+    def test_dienstleiter_blocked_from_admin_tools(self):
+        p = Phone("dienstleiter")
+        p.unlock("laundry")
+        p.unlock("shelf")
+        p.unlock("activities")
+        for path in self.ADMIN_ONLY:
+            self.assertEqual(p.post(path, **self.FIELDS)[0], 403, path)
+
+    def test_section_tools_need_the_section_pin(self):
+        p = Phone("dienstleiter")
+        self.assertEqual(p.post("/add-machine", name="Test", kind="washer")[0], 403)
+        self.assertEqual(p.unlock("laundry", "0000"), 400)
+        self.assertEqual(p.unlock("laundry"), 303)
+        self.assertEqual(p.post("/add-machine", name="PinTest", kind="washer")[0], 303)
+        self.assertEqual(q1("SELECT COUNT(*) FROM machines WHERE name='PinTest'"), 1)
+        # Locking again removes access on this phone.
+        p.post("/section-lock", key="laundry", next="/wasch")
+        self.assertEqual(p.post("/add-machine", name="PinTest2", kind="washer")[0], 403)
+
+    def test_admin_settings_only_for_admin(self):
+        self.assertEqual(Phone("residents").post("/save-setting", key="guest_rules", en="x", de="x")[0], 403)
+        self.assertEqual(Phone("dienstleiter").post("/save-setting", key="guest_rules", en="x", de="x")[0], 403)
+        self.assertEqual(Phone("leitung").post("/save-setting", key="guest_rules", en="Rules EN", de="Regeln DE",
+                                               next="/gast")[0], 303)
+        self.assertIn("Regeln DE", Phone("residents").get("/gast")[2])
+
+
+# --------------------------------------------------------------------------------------------------
+class T04_Laundry(unittest.TestCase):
+    def test_start_and_end_a_machine(self):
+        m_id = q1("SELECT id FROM machines WHERE kind='washer' AND status='free' ORDER BY id")
+        p = Phone("residents")
+        self.assertEqual(p.post("/machine-start", id=m_id, dur="90")[0], 303)
+        self.assertEqual(q1("SELECT status FROM machines WHERE id=?", m_id), "occupied")
+        self.assertEqual(p.post("/machine-start", id=m_id, dur="60")[0], 400)   # already running
+        self.assertEqual(Phone("residents").post("/machine-reserve", id=m_id)[0], 303)
+        self.assertEqual(p.post("/machine-end", id=m_id)[0], 303)
+        self.assertNotEqual(q1("SELECT status FROM machines WHERE id=?", m_id), "occupied")
+
+    def test_custom_start_time(self):
+        m_id = q1("SELECT id FROM machines WHERE status='free' ORDER BY id DESC")
+        p = Phone("residents")
+        self.assertEqual(p.post("/machine-start", id=m_id, start_time="25:00", hours="1", minutes="0")[0], 400)
+        now = time.localtime()
+        self.assertEqual(p.post("/machine-start", id=m_id, start_time="%02d:%02d" % (now.tm_hour, now.tm_min),
+                                hours="1", minutes="15")[0], 303)
+        p.post("/machine-end", id=m_id)
+
+
+# --------------------------------------------------------------------------------------------------
+class T05_Shelf(unittest.TestCase):
+    def test_add_take_put_back(self):
+        tag = q1("SELECT key FROM tags ORDER BY key")
+        p = Phone("residents")
+        self.assertEqual(p.post("/item", title="Lampe", description="funktioniert", tags=tag, image=JPEG)[0], 303)
+        item = q1("SELECT id FROM items WHERE title='Lampe'")
+        self.assertIn("Lampe", p.get("/objekte")[2])
+        self.assertEqual(p.get(f"/objekte/{item}")[0], 200)
+        self.assertEqual(p.post("/take-item", id=item)[0], 303)
+        self.assertGreater(q1("SELECT taken_at FROM items WHERE id=?", item), 0)
+        self.assertEqual(p.post("/restore-item", id=item)[0], 303)
+        self.assertEqual(q1("SELECT taken_at FROM items WHERE id=?", item), 0)
+
+    def test_item_needs_a_real_photo(self):
+        tag = q1("SELECT key FROM tags ORDER BY key")
+        bad = base64.b64encode(b"<script>").decode()
+        self.assertEqual(Phone("residents").post("/item", title="X", tags=tag, image=bad)[0], 400)
+
+
+# --------------------------------------------------------------------------------------------------
+class T06_GuestRoom(unittest.TestCase):
+    def test_book_approve_pay(self):
+        room = q1("SELECT id FROM rooms ORDER BY id")
+        arrival = date.today() + timedelta(days=30)
+        p = Phone("residents")
+        ok = dict(room_id=room, name="Oma Test", arrival=arrival.isoformat(),
+                  departure=(arrival + timedelta(days=2)).isoformat(), guests="1", bedding="1")
+        self.assertEqual(p.post("/book", **ok)[0], 303)
+        b = q("SELECT id, status, total_price FROM bookings WHERE name='Oma Test'")[0]
+        self.assertEqual(b["status"], "pending")
+        self.assertEqual(p.post("/book", **ok)[0], 400)   # same room, same nights: conflict
+        admin = Phone("leitung")
+        self.assertIn("Oma Test", admin.get("/gast")[2])
+        self.assertEqual(admin.post("/approve-booking", id=b["id"])[0], 303)
+        self.assertEqual(admin.post("/booking-payment", id=b["id"], paid="1")[0], 303)
+        self.assertEqual(q1("SELECT paid FROM bookings WHERE id=?", b["id"]), 1)
+
+    def test_booking_in_the_past_is_refused(self):
+        room = q1("SELECT id FROM rooms ORDER BY id")
+        past = date.today() - timedelta(days=3)
+        self.assertEqual(Phone("residents").post("/book", room_id=room, name="X", arrival=past.isoformat(),
+                                                 departure=date.today().isoformat(), guests="1")[0], 400)
+
+
+# --------------------------------------------------------------------------------------------------
+class T07_Announcements(unittest.TestCase):
+    def test_announcement_with_poll_and_upvote(self):
+        admin = Phone("leitung")
+        self.assertEqual(admin.post("/add-announcement", title="Hausversammlung", body="Mo 19 Uhr www.example.org",
+                                    poll="Ja\nNein", pinned="1")[0], 303)
+        a_id = q1("SELECT id FROM announcements WHERE title='Hausversammlung'")
+        r = Phone("residents")
+        page = r.get("/regeln")[2]
+        self.assertIn("Hausversammlung", page)
+        self.assertIn('href="https://www.example.org"', page)
+        self.assertEqual(r.post("/poll-vote", kind="ann", id=a_id, opt="1")[0], 303)
+        self.assertEqual(q1("SELECT COUNT(*) FROM poll_votes WHERE kind='ann' AND note_id=?", a_id), 1)
+        self.assertEqual(r.post("/announcement-vote", id=a_id)[0], 303)
+
+    def test_text_is_shown_as_text_not_code(self):
+        admin = Phone("leitung")
+        admin.post("/add-announcement", title="<b>XSS</b>", body='<script>alert(1)</script> "quoted"')
+        page = Phone("residents").get("/regeln")[2]
+        self.assertNotIn("<script>alert(1)</script>", page)
+        self.assertIn("&lt;script&gt;alert(1)&lt;/script&gt;", page)
+        self.assertNotIn("<b>XSS</b>", page)
+
+    def test_documents(self):
+        admin = Phone("leitung")
+        self.assertEqual(admin.post("/doc-add", title="Hausordnung", pdf_b64=PDF, filename="Mülltrennung – Plan.pdf")[0], 303)
+        doc = q1("SELECT id FROM docs ORDER BY id DESC")
+        status, headers, body = Phone("residents").get(f"/dokument/{doc}")
+        self.assertEqual(status, 200)
+        self.assertEqual(headers["Content-Type"], "application/pdf")
+        self.assertTrue(body.startswith(b"%PDF"))
+        self.assertEqual(admin.post("/doc-add", title="X", pdf_b64=JPEG, filename="x.pdf")[0], 400)   # not a PDF
+
+
+# --------------------------------------------------------------------------------------------------
+class T08_ActivitiesAndBin(unittest.TestCase):
+    def make_activity(self, title):
+        r = Phone("residents")
+        self.assertEqual(r.post("/add-activity", title=title, image=JPEG)[0], 303)
+        act = q1("SELECT id FROM activities WHERE title=? ORDER BY id DESC", title)
+        self.assertEqual(r.post("/add-mini-activity", activity_id=act, title=title + " Freitag", image=JPEG,
+                                max_participants="5")[0], 303)
+        mini = q1("SELECT id FROM mini_activities WHERE activity_id=? ORDER BY id DESC", act)
+        return r, act, mini
+
+    def test_residents_plan_and_tidy_up_mini_activities(self):
+        r, act, mini = self.make_activity("Filmabend")
+        self.assertEqual(r.get(f"/aktivitaeten/{act}")[0], 200)
+        self.assertEqual(r.get(f"/mini/{mini}")[0], 200)
+        self.assertEqual(r.post("/mini-note-add", mini_id=mini, body="Wer bringt Chips?", poll="Ich\nDu")[0], 303)
+        self.assertEqual(r.post("/mini-member-add", mini_id=mini, name="Anna")[0], 303)
+        self.assertEqual(r.post("/mini-log-add", mini_id=mini, log_date=date.today().isoformat(), person="Anna",
+                                took_out="12,50")[0], 303)
+        self.assertEqual(q1("SELECT took_out FROM mini_logs WHERE mini_id=?", mini), 12.5)
+        # Deleting a mini-activity puts it in the bin (residents may do this).
+        self.assertEqual(r.post("/remove-mini-activity", id=mini, activity_id=act)[0], 303)
+        self.assertGreater(q1("SELECT deleted_at FROM mini_activities WHERE id=?", mini), 0)
+        self.assertEqual(r.get(f"/mini/{mini}")[0], 404)
+        self.assertEqual(q1("SELECT COUNT(*) FROM mini_logs WHERE mini_id=?", mini), 1)   # nothing lost yet
+        # Residents cannot restore, coordinators can.
+        self.assertEqual(r.post("/mini-restore", id=mini)[0], 403)
+        c = Phone("dienstleiter")
+        c.unlock("activities")
+        self.assertIn("Filmabend Freitag", c.get("/aktivitaeten")[2])
+        self.assertEqual(c.post("/mini-restore", id=mini)[0], 303)
+        self.assertEqual(r.get(f"/mini/{mini}")[0], 200)
+
+    def test_only_coordinators_delete_whole_activities(self):
+        r, act, mini = self.make_activity("Kochabend")
+        self.assertNotIn('action="/remove-activity"', r.get(f"/aktivitaeten/{act}")[2])
+        self.assertEqual(r.post("/remove-activity", id=act)[0], 403)
+        c = Phone("dienstleiter")
+        self.assertEqual(c.post("/remove-activity", id=act)[0], 403)   # PIN not entered yet
+        c.unlock("activities")
+        self.assertIn('action="/remove-activity"', c.get(f"/aktivitaeten/{act}")[2])
+        self.assertEqual(c.post("/remove-activity", id=act)[0], 303)
+        self.assertEqual(r.get(f"/aktivitaeten/{act}")[0], 404)
+        self.assertEqual(r.get(f"/mini/{mini}")[0], 404)
+        self.assertNotIn("Kochabend", r.get("/aktivitaeten")[2])
+        self.assertEqual(Phone("leitung").post("/activity-restore", id=act)[0], 303)
+        self.assertEqual(r.get(f"/mini/{mini}")[0], 200)
+
+    def test_bin_is_emptied_after_one_day(self):
+        r, act, mini = self.make_activity("Alt")
+        c = Phone("leitung")
+        c.post("/remove-activity", id=act)
+        con = db()
+        with con:
+            con.execute("UPDATE activities SET deleted_at = deleted_at - 90000 WHERE id=?", (act,))
+        con.close()
+        r.get("/aktivitaeten")   # the cleanup runs when the page is opened
+        self.assertEqual(q1("SELECT COUNT(*) FROM activities WHERE id=?", act), 0)
+        self.assertEqual(q1("SELECT COUNT(*) FROM mini_activities WHERE id=?", mini), 0)
+
+
+# --------------------------------------------------------------------------------------------------
+class T09_Floors(unittest.TestCase):
+    def test_kitchen_duty_plan_and_swap(self):
+        p = Phone("residents")
+        monday = date.today() - timedelta(days=date.today().weekday())
+        self.assertEqual(p.post("/floor-plan", floor="3", names=["301", "302", "303"], start=monday.isoformat(),
+                                first="0", action="save")[0], 303)
+        self.assertEqual(q1("SELECT COUNT(*) FROM kd_plans WHERE floor=3"), 1)
+        self.assertEqual(p.post("/floor-me", floor="3", room="302")[0], 303)
+        self.assertIn("302", p.get("/etagen/3")[2])
+        day = (monday + timedelta(days=14)).isoformat()
+        self.assertEqual(p.post("/floor-swap", floor="3", days=day, room="303", action="offer")[0], 303)
+        self.assertEqual(p.post("/floor-undo", floor="3")[0], 303)
+
+    def test_floor_pin_protects_floor_and_cash_box(self):
+        admin = Phone("leitung")
+        self.assertEqual(admin.post("/floor-pin", floor="4", pin="4711")[0], 303)
+        cash = q1("SELECT mini_id FROM floors WHERE id=4")
+        r = Phone("residents")
+        self.assertIn('name="pin"', r.get("/etagen/4")[2])
+        log = dict(mini_id=cash, log_date=date.today().isoformat(), person="X", took_out="50")
+        self.assertEqual(r.post("/mini-log-add", **log)[0], 403)
+        self.assertEqual(r.post("/floor-info", floor="4", info="hack")[0], 400)
+        self.assertEqual(r.post("/floor-unlock", floor="4", pin="0000")[1].endswith("pin=wrong"), True)
+        self.assertEqual(r.post("/floor-unlock", floor="4", pin="4711")[0], 303)
+        self.assertEqual(r.post("/mini-log-add", **log)[0], 303)
+        # A floor's cash box can never be thrown away through the mini-activity delete.
+        r.post("/remove-mini-activity", id=cash, activity_id="0")
+        self.assertEqual(q1("SELECT deleted_at FROM mini_activities WHERE id=?", cash), 0)
+        admin.post("/floor-pin", floor="4", pin="")
+
+
+# --------------------------------------------------------------------------------------------------
+class T10_AnonymousMessages(unittest.TestCase):
+    def test_send_and_handle(self):
+        r = Phone("residents")
+        self.assertEqual(r.post("/anon-send", body="Die Heizung im 3. Stock ist kalt")[0], 303)
+        msg = q1("SELECT id FROM anon_msgs ORDER BY id DESC")
+        admin = Phone("leitung")
+        self.assertIn("Heizung", admin.get("/admin/nachrichten")[2])
+        self.assertEqual(admin.post("/anon-status", id=msg, action="todo", f="new")[0], 303)
+        self.assertEqual(q1("SELECT status FROM anon_msgs WHERE id=?", msg), "todo")
+
+    def test_daily_limit(self):
+        r = Phone("residents")
+        codes = [r.post("/anon-send", body="Nachricht %d" % i)[0] for i in range(6)]
+        self.assertEqual(codes, [303] * 5 + [400])
+
+
+# --------------------------------------------------------------------------------------------------
+class T11_HouseDuties(unittest.TestCase):
+    def test_list_shows_duties(self):
+        self.assertIn("Pflanzendienst", Phone("residents").get("/dienste")[2])
+
+    def test_coordinator_adds_and_admin_removes(self):
+        c = Phone("dienstleiter")
+        c.unlock("duties")
+        self.assertEqual(c.post("/duty", duty="Mülldienst", contact="Lea, Zimmer 204")[0], 303)
+        d_id = q1("SELECT id FROM duties WHERE duty='Mülldienst'")
+        self.assertIn("Lea, Zimmer 204", Phone("residents").get("/dienste")[2])
+        self.assertEqual(Phone("leitung").post("/remove-duty", id=d_id)[0], 303)
+        self.assertEqual(q1("SELECT COUNT(*) FROM duties WHERE id=?", d_id), 0)
+
+
+# --------------------------------------------------------------------------------------------------
+class T12_Passwords(unittest.TestCase):
+    def test_rotating_residents_password_signs_everyone_out(self):
+        r = Phone("residents")
+        admin = Phone("leitung")
+        self.assertEqual(admin.post("/rotate", password="neues-passwort-123")[0], 303)
+        self.assertEqual(r.get("/wasch")[0], 403)
+        Phone().login("residents", "neues-passwort-123")
+        self.assertEqual(admin.post("/rotate", password=PASSWORDS["residents"])[0], 303)
+
+    def test_short_passwords_are_refused(self):
+        self.assertEqual(Phone("leitung").post("/rotate", password="kurz")[0], 400)
+
+    def test_usage_numbers(self):
+        self.assertGreater(q1("SELECT SUM(n) FROM usage"), 0)
+
+
+# --------------------------------------------------------------------------------------------------
+class T13_WebHost(unittest.TestCase):
+    """wsgi.py (used on PythonAnywhere) answers like the stand-alone server."""
+
+    def test_wsgi_entry_point(self):
+        script = r"""
+import io, json, sys
+sys.path.insert(0, ".")
+import wsgi
+out = {}
+def call(method, path, body=b"", headers=None):
+    env = {"REQUEST_METHOD": method, "PATH_INFO": path, "QUERY_STRING": "", "REMOTE_ADDR": "127.0.0.1",
+           "wsgi.input": io.BytesIO(body), "CONTENT_LENGTH": str(len(body)), "HTTP_HOST": "example.eu.pythonanywhere.com",
+           "CONTENT_TYPE": "application/x-www-form-urlencoded"}
+    env.update(headers or {})
+    status = {}
+    def start(s, h):
+        status["s"], status["h"] = s, dict(h)
+    data = b"".join(wsgi.application(env, start))
+    return status["s"], status["h"], data
+s, h, d = call("GET", "/")
+out["login_page"] = s
+s, h, d = call("POST", "/login", b"account=leitung&password=" + sys.argv[1].encode(),
+               {"HTTP_ORIGIN": "https://example.eu.pythonanywhere.com"})
+out["login"] = s
+out["secure_cookie"] = "Secure" in h.get("Set-Cookie", "")
+print(json.dumps(out))
+"""
+        app = Path(_tmp) / "app"
+        res = subprocess.run([sys.executable, "-c", script, PASSWORDS["leitung"]], cwd=app, capture_output=True,
+                             text=True, encoding="utf-8", timeout=60)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        out = json.loads(res.stdout.strip().splitlines()[-1])
+        self.assertTrue(out["login_page"].startswith("200"))
+        self.assertTrue(out["login"].startswith("303"))
+        self.assertTrue(out["secure_cookie"])
+
+
+if __name__ == "__main__":
+    unittest.main()
