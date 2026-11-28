@@ -56,6 +56,13 @@ Signed in as `leitung`, open **Passwörter & Zugang**. The **Nutzung** box shows
 (sign-ins, laundry starts, shelf items, bookings, notes). Use them to show whether the portal is used,
 e.g. before asking for paid hosting.
 
+### Floor PINs (Etagen)
+
+Floors start without a PIN. A floor coordinator sets one inside the floor under **Einstellungen der Etage**;
+after that, residents and Coordinators need it to open the floor, and changing it needs the old PIN.
+**Forgotten PIN:** sign in as `leitung` (admins open every floor without PIN), open the floor →
+Einstellungen der Etage → enter a new PIN (or leave it empty to remove the PIN) → save.
+
 ### Passwords
 
 Signed in as `leitung` → **Passwörter & Zugang**: change the residents' password (e.g. each semester),

@@ -516,7 +516,6 @@ sessions = SessionStore()
 sessions.purge()
 with db:
     db.execute("DELETE FROM items WHERE taken_at > 0 AND taken_at < ?", (int(time.time()) - TAKEN_GRACE_SECS,))
-session_votes = {}
 
 TEXT = {
     "en": {
@@ -526,10 +525,10 @@ TEXT = {
         "welcome": "Welcome home.",
         "please_login": "Please log in.",
         "admin": "Administration",
-        "dienstleiter": "Dienstleiter",
+        "dienstleiter": "Coordinator",
         "residents": "Residents",
         "resident_access": "Resident Access",
-        "dienstleiter_access": "Dienstleiter Access",
+        "dienstleiter_access": "Coordinator Access",
         "admin_account": "Admin account",
         "password": "Password",
         "login": "Log in",
@@ -796,10 +795,10 @@ TEXT = {
         "to": "to",
         "guests": "Guests",
         "change_resident_pw": "Change Resident Password",
-        "change_dienstleiter_pw": "Change Dienstleiter Password",
+        "change_dienstleiter_pw": "Change Coordinator Password",
         "new_shared_pw": "New shared password",
         "change_logout_residents": "Change and log out residents",
-        "change_logout_dienstleiter": "Change and log out Dienstleiter",
+        "change_logout_dienstleiter": "Change and log out Coordinators",
         "your_pw": "Your Password",
         "current_pw": "Current password",
         "new_pw": "New password",
@@ -813,7 +812,7 @@ TEXT = {
         "photo_too_large": "Photo too large.",
         "login_failed": "Login failed.",
         "back_residents": "Back to Resident Access",
-        "back_dienstleiter": "Back to Dienstleiter",
+        "back_dienstleiter": "Back to Coordinator login",
         "go_admin": "Go to Administration",
         "check_input": "Check your input.",
         "check_input_body": "Please make sure all required fields are filled, selected dates are free, and text fields stay within limits.",
@@ -1392,6 +1391,23 @@ def note_photos_html(kind, note_id):
     return f'<div class="note-photos n{len(ids)}">{cells}</div>'
 
 
+def upvoted_ids(kind, voter):
+    """Notes this phone/browser has upvoted (kind 'up-mini' or 'up-ann'), stored like poll votes."""
+    if not voter:
+        return set()
+    return {r[0] for r in db.execute("SELECT note_id FROM poll_votes WHERE kind=? AND voter=?", (kind, voter))}
+
+
+def toggle_upvote(kind, note_id, voter):
+    """Add or take back this device's upvote. Returns +1 or -1 for the note's counter."""
+    key = (kind, note_id, 0, voter)
+    if db.execute("SELECT 1 FROM poll_votes WHERE kind=? AND note_id=? AND opt=? AND voter=?", key).fetchone():
+        db.execute("DELETE FROM poll_votes WHERE kind=? AND note_id=? AND opt=? AND voter=?", key)
+        return -1
+    db.execute("INSERT INTO poll_votes(kind, note_id, opt, voter) VALUES (?,?,?,?)", key)
+    return 1
+
+
 POLL_MAX_OPTIONS = 8
 
 
@@ -1591,7 +1607,7 @@ def delete_mini_cascade(mini_id):
         db.execute("DELETE FROM mini_log_photos WHERE log_id=?", (lid,))
     db.execute("DELETE FROM mini_logs WHERE mini_id=?", (mini_id,))
     db.execute("DELETE FROM mini_members WHERE mini_id=?", (mini_id,))
-    db.execute("DELETE FROM poll_votes WHERE kind='mini' AND note_id IN (SELECT id FROM mini_notes WHERE mini_id=?)", (mini_id,))
+    db.execute("DELETE FROM poll_votes WHERE kind IN ('mini','up-mini') AND note_id IN (SELECT id FROM mini_notes WHERE mini_id=?)", (mini_id,))
     db.execute("DELETE FROM note_photos WHERE kind='mini' AND note_id IN (SELECT id FROM mini_notes WHERE mini_id=?)", (mini_id,))
     db.execute("DELETE FROM mini_notes WHERE mini_id=?", (mini_id,))
     db.execute("DELETE FROM mini_activities WHERE id=?", (mini_id,))
@@ -1720,6 +1736,7 @@ FIELD_LABELS = {
     "swap_two": ("For a swap, tap days of exactly two different rooms", "Für einen Tausch Tage von genau zwei verschiedenen Zimmern antippen"),
     "cover_same": ("Choose only days that do not already belong to that room", "Nur Tage wählen, die nicht schon zu diesem Zimmer gehören"),
     "pin": ("PIN: 4 digits", "PIN: 4 Ziffern"),
+    "pin_old": ("The current PIN is not correct", "Der bisherige PIN stimmt nicht"),
 }
 
 NAV_ITEMS = [
@@ -2617,6 +2634,8 @@ FLOOR_TEXT = {
         "kd_settings": "Floor settings",
         "kd_pin_label": "PIN for this floor (4 digits, leave empty for no PIN)",
         "kd_pin_save": "Save PIN",
+        "kd_pin_old": "Current PIN",
+        "kd_pin_admin_hint": "As administration you can set a new PIN without the current one (e.g. if it was forgotten).",
         "kd_pin_on": "This floor is protected with a PIN.",
         "kd_pin_off": "This floor has no PIN.",
         "kd_pin_title": "Floor {floor} is protected",
@@ -2701,6 +2720,8 @@ FLOOR_TEXT = {
         "kd_settings": "Einstellungen der Etage",
         "kd_pin_label": "PIN für diese Etage (4 Ziffern, leer lassen für keinen PIN)",
         "kd_pin_save": "PIN speichern",
+        "kd_pin_old": "Bisheriger PIN",
+        "kd_pin_admin_hint": "Als Verwaltung kannst du einen neuen PIN ohne den bisherigen festlegen (z. B. wenn er vergessen wurde).",
         "kd_pin_on": "Diese Etage ist mit einem PIN geschützt.",
         "kd_pin_off": "Diese Etage hat keinen PIN.",
         "kd_pin_title": "Etage {floor} ist geschützt",
@@ -2881,9 +2902,9 @@ class Portal(BaseHTTPRequestHandler):
         except (KeyError, ValueError):
             return None, ""
 
-    def floor_allowed(self, floor, can_manage):
-        """Coordinators/admins always; others when the floor has no PIN or this phone entered it."""
-        if can_manage or not floor["pin"]:
+    def floor_allowed(self, floor, is_admin):
+        """Admins always; everyone else (Coordinators too) only if the floor has no PIN or this phone entered it."""
+        if is_admin or not floor["pin"]:
             return True
         jar = self._cookies()
         key = "fl%d" % floor["id"]
@@ -3684,8 +3705,8 @@ class Portal(BaseHTTPRequestHandler):
         elif path == "/regeln":
             title = t["rules_card_title"].replace("\u00ad", "")
             ann_rows = list(db.execute("SELECT * FROM announcements ORDER BY pinned DESC, id DESC"))
-            votes = session_votes.get(self.token(), set())
-            ann_cards = [note_card(a, t, ("announcement", a["id"]) in votes, manage=can_manage_rules_news, voter=self.voter_id())
+            votes = upvoted_ids("up-ann", self.voter_id())
+            ann_cards = [note_card(a, t, a["id"] in votes, manage=can_manage_rules_news, voter=self.voter_id())
                          for a in ann_rows]
 
             ann_list_html = (
@@ -3993,7 +4014,7 @@ class Portal(BaseHTTPRequestHandler):
                     (mini_id,),
                 )
             )
-            voted_set = session_votes.get(self.token(), set())
+            voted_set = upvoted_ids("up-mini", self.voter_id())
             note_cards = [note_card(n, t, n["id"] in voted_set, mini_id=mini_id, voter=self.voter_id()) for n in notes_rows]
 
             notes_list_html = (
@@ -4043,7 +4064,7 @@ class Portal(BaseHTTPRequestHandler):
                 tiles = ""
                 for f in FLOORS:
                     fr = floor_row(f)
-                    locked = bool(fr["pin"]) and not self.floor_allowed(fr, can_manage_general)
+                    locked = bool(fr["pin"]) and not self.floor_allowed(fr, is_admin)
                     if locked:
                         status = f'<p class="kd-tile-status">🔒 {esc(t["kd_locked"])}</p>'
                     else:
@@ -4062,7 +4083,7 @@ class Portal(BaseHTTPRequestHandler):
                 fr = floor_row(f)
                 title = t["floor_name"].format(floor=f)
                 qs = parse_qs(parsed.query)
-                if not self.floor_allowed(fr, can_manage_general):
+                if not self.floor_allowed(fr, is_admin):
                     wrong = f'<p class="msg-banner">{esc(t["kd_pin_wrong"])}</p>' if qs.get("pin") == ["wrong"] else ""
                     body = (f'<p><a href="/etagen">{esc(t["kd_back_floors"])}</a></p>' + panel(
                         esc(t["kd_pin_title"].format(floor=f)),
@@ -4163,11 +4184,17 @@ class Portal(BaseHTTPRequestHandler):
 
                     settings = ""
                     if can_manage_general:
+                        pin_input = ('<input name="{n}" inputmode="numeric" pattern="[0-9]{{4}}" maxlength="4" '
+                                     'autocomplete="off" class="kd-pin-input"{req}>')
+                        need_old = bool(fr["pin"]) and not is_admin
+                        old_field = (f'<label>{esc(t["kd_pin_old"])}{pin_input.format(n="old_pin", req=" required")}</label>'
+                                     if need_old else "")
+                        hint = f'<p class="edit-hint">{esc(t["kd_pin_admin_hint"])}</p>' if (is_admin and fr["pin"]) else ""
                         settings = (f'<details class="drawer-box"><summary>{esc(t["kd_settings"])}</summary><div class="drawer-body">'
-                                    f'<p>{esc(t["kd_pin_on"] if fr["pin"] else t["kd_pin_off"])}</p>'
-                                    + form("floor-pin", f'<input type="hidden" name="floor" value="{f}">'
-                                           f'<label>{esc(t["kd_pin_label"])}<input name="pin" inputmode="numeric" pattern="[0-9]{{4}}" '
-                                           f'maxlength="4" autocomplete="off" class="kd-pin-input"></label>' + button(t["kd_pin_save"], "btn-sm"))
+                                    f'<p>{esc(t["kd_pin_on"] if fr["pin"] else t["kd_pin_off"])}</p>{hint}'
+                                    + form("floor-pin", f'<input type="hidden" name="floor" value="{f}">' + old_field
+                                           + f'<label>{esc(t["kd_pin_label"])}{pin_input.format(n="pin", req="")}</label>'
+                                           + button(t["kd_pin_save"], "btn-sm"))
                                     + "</div></details>")
 
                     body = (f'<div class="act-top-bar"><a href="/etagen">{esc(t["kd_back_floors"])}</a></div>'
@@ -4264,8 +4291,7 @@ class Portal(BaseHTTPRequestHandler):
 
         elif path == "/admin" and can_manage_passwords:
             title = t["admin_settings"]
-            body = panel(esc(t["usage_title"]), usage_html(t), "usage-panel")
-            body += panel(
+            body = panel(
                 t["change_resident_pw"],
                 form("rotate", field(t["new_shared_pw"], "password", "password", 'minlength="10"') + button(t["change_logout_residents"])),
             )
@@ -4298,6 +4324,9 @@ class Portal(BaseHTTPRequestHandler):
                         f'<input type="hidden" name="name" value="{esc(r[0])}">'
                         + button(esc(r[0]) + f" · {t['revoke_access']}"),
                     )
+            # Usage numbers last and folded away: only the title shows until it is tapped.
+            body += (f'<details class="drawer-box usage-drawer"><summary>{esc(t["usage_title"])}</summary>'
+                     f'<div class="drawer-body">{usage_html(t)}</div></details>')
         else:
             return self.reply(t["page_unavailable"], 404)
 
@@ -4366,7 +4395,6 @@ class Portal(BaseHTTPRequestHandler):
             if path == "/logout":
                 tok = self.token()
                 sessions.pop(tok, None)
-                session_votes.pop(tok, None)
                 return self.redirect("/", "")
             new_voter = None
             extra_cookies = []
@@ -4602,13 +4630,13 @@ class Portal(BaseHTTPRequestHandler):
                 elif path == "/mini-note-vote":
                     n_id = int(val("id"))
                     m_id = int(val("mini_id"))
-                    voted = session_votes.setdefault(self.token(), set())
-                    if n_id in voted:
-                        voted.remove(n_id)
-                        db.execute("UPDATE mini_notes SET votes = MAX(0, votes - 1) WHERE id=? AND mini_id=?", (n_id, m_id))
-                    else:
-                        voted.add(n_id)
-                        db.execute("UPDATE mini_notes SET votes = votes + 1 WHERE id=? AND mini_id=?", (n_id, m_id))
+                    if not db.execute("SELECT 1 FROM mini_notes WHERE id=? AND mini_id=?", (n_id, m_id)).fetchone():
+                        raise ValueError()
+                    voter = self.voter_id()
+                    if not voter:
+                        voter = new_voter = secrets.token_urlsafe(18)
+                    delta = toggle_upvote("up-mini", n_id, voter)
+                    db.execute("UPDATE mini_notes SET votes = MAX(0, votes + ?) WHERE id=? AND mini_id=?", (delta, n_id, m_id))
                     dest = f"/mini/{m_id}#note-mini-{n_id}"
                 elif path == "/poll-vote":
                     kind = val("kind", 4)
@@ -4636,7 +4664,7 @@ class Portal(BaseHTTPRequestHandler):
                     n_id = int(val("id"))
                     m_id = int(val("mini_id"))
                     db.execute("DELETE FROM mini_notes WHERE id=? AND mini_id=?", (n_id, m_id))
-                    db.execute("DELETE FROM poll_votes WHERE kind='mini' AND note_id=?", (n_id,))
+                    db.execute("DELETE FROM poll_votes WHERE kind IN ('mini','up-mini') AND note_id=?", (n_id,))
                     db.execute("DELETE FROM note_photos WHERE kind='mini' AND note_id=?", (n_id,))
                     dest = f"/mini/{m_id}"
                 elif path == "/mini-budget-settings":
@@ -4744,7 +4772,7 @@ class Portal(BaseHTTPRequestHandler):
                         else:
                             login_failed(ip)
                             dest += "?pin=wrong"
-                    elif not self.floor_allowed(fr, can_manage_general):
+                    elif not self.floor_allowed(fr, is_admin):
                         raise ValueError()
                     elif path == "/floor-me":
                         room = data.get("room", [""])[0].strip()
@@ -4854,6 +4882,15 @@ class Portal(BaseHTTPRequestHandler):
                         pin = data.get("pin", [""])[0].strip()
                         if pin and not re.fullmatch(r"[0-9]{4}", pin):
                             raise ValueError("pin")
+                        if fr["pin"] and not is_admin:
+                            # Coordinators change an existing PIN only with the old one (admins can always reset it).
+                            ip = self.client_ip()
+                            old = data.get("old_pin", [""])[0].strip()
+                            salt_o, _, digest_o = fr["pin"].partition(".")
+                            if login_wait(ip) or not hmac.compare_digest(pin_digest(old, salt_o), digest_o):
+                                login_failed(ip)
+                                raise ValueError("pin_old")
+                            login_succeeded(ip)
                         salt = secrets.token_hex(8)
                         db.execute("UPDATE floors SET pin=? WHERE id=?", (f"{salt}.{pin_digest(pin, salt)}" if pin else "", f))
                 elif path == "/save-setting":
@@ -4995,17 +5032,14 @@ class Portal(BaseHTTPRequestHandler):
                 # --- Rules & News Administration (Full Admin Only) ---
                 elif path == "/announcement-vote":
                     key = int(val("id"))
-                    votes = session_votes.setdefault(self.token(), set())
-                    marker = ("announcement", key)
-                    delta = -1 if marker in votes else 1
-                    updated = db.execute("UPDATE announcements SET votes=MAX(0,votes+?) WHERE id=?", (delta, key))
-                    if not updated.rowcount:
+                    if not db.execute("SELECT 1 FROM announcements WHERE id=?", (key,)).fetchone():
                         raise ValueError()
-                    if delta == 1:
-                        votes.add(marker)
-                    else:
-                        votes.remove(marker)
-                    dest = "/regeln"
+                    voter = self.voter_id()
+                    if not voter:
+                        voter = new_voter = secrets.token_urlsafe(18)
+                    delta = toggle_upvote("up-ann", key, voter)
+                    db.execute("UPDATE announcements SET votes=MAX(0,votes+?) WHERE id=?", (delta, key))
+                    dest = f"/regeln#note-ann-{key}"
                 elif path in ("/announcement-edit", "/add-announcement", "/toggle-pin-announcement", "/remove-announcement", "/upload-rules-pdf", "/remove-rules-pdf"):
                     if not can_manage_rules_news:
                         return self.reply("", 403)
@@ -5032,7 +5066,7 @@ class Portal(BaseHTTPRequestHandler):
                         dest = "/regeln"
                     elif path == "/remove-announcement":
                         db.execute("DELETE FROM announcements WHERE id=?", (int(val("id")),))
-                        db.execute("DELETE FROM poll_votes WHERE kind='ann' AND note_id=?", (int(val("id")),))
+                        db.execute("DELETE FROM poll_votes WHERE kind IN ('ann','up-ann') AND note_id=?", (int(val("id")),))
                         db.execute("DELETE FROM note_photos WHERE kind='ann' AND note_id=?", (int(val("id")),))
                         dest = "/regeln"
                     elif path == "/upload-rules-pdf":
