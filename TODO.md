@@ -24,6 +24,21 @@ Ideas and agreed changes that are not built yet. Collected here so several can b
     taken over, when they are in the past, or when a new plan gives the days to another room.
   - No comment field (kept minimal). Offers are not listed in "Änderungen" (only real changes are).
 
+- **Section PINs for coordinator tools.**
+  All coordinators share one Coordinator password; a PIN per section keeps e.g. a laundry coordinator from
+  editing the activity gallery. Some honesty is still assumed.
+  - **Residents: no change.** Everything residents can do stays open without any PIN.
+  - Coordinator tools of a section appear only after "Koordination freischalten" (🔒) with that section's PIN;
+    the phone remembers it. The PIN of one section opens nothing elsewhere.
+  - Sections and what the PIN unlocks: Waschmaschinen (machines, reservation time, info text),
+    Tauschschrank (remove items, tags, time limit, info text), Aktivitäten (categories, gallery, info texts),
+    Hausdienste (duties, info text). Etagen keep their own floor PINs. Gästezimmer and Infos & Regeln are
+    admin-only anyway. (Fahrradverleih too, if it is built.)
+  - **Start PIN 1111 for every section.** Coordinators choose their own PIN: change it with the old PIN
+    (Kerstin tells them to change it right away).
+  - **Admin** opens all coordinator tools without PIN and can set/reset any section PIN without the old one.
+  - Changing a PIN locks out phones that only knew the old one.
+
 - **Anonymous message to the administration ("Nachricht an die Verwaltung").**
   Residents often do not speak up when they fear being judged.
   - **Sending (residents):** a page with text, photos (up to 4, like notes) or both, and "Senden".
