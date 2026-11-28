@@ -14,6 +14,28 @@ Ideas and agreed changes that are not built yet. Collected here so several can b
     with "Letzte Änderung rückgängig" (otherwise a mistaken delete could not be reversed).
   - No time-based deletion.
 
+- **Anonymous message to the administration ("Nachricht an die Verwaltung").**
+  Residents often do not speak up when they fear being judged.
+  - **Sending (residents):** a page with text, photos (up to 4, like notes) or both, and "Senden".
+    No name, no room number, no account or device information is stored with the message.
+    Photos are re-saved on the phone before upload, which removes hidden photo data (GPS location, phone
+    model); keep it that way and mention it on the page.
+    Wording on the page stays honest, e.g. "Die Verwaltung sieht weder Namen noch Zimmernummer" (the web
+    host's technical access log exists, so no promise of "absolutely untraceable").
+  - **Admin inbox, three folders:**
+    - **Neu:** incoming messages, newest first.
+    - **To-do:** for things to handle; mark "Erledigt" or delete; items disappear automatically after **3 months**.
+    - **Gelesen:** safety net only. Newest first, deleted automatically after **1 day** (in case "Gelesen" was
+      tapped instead of "To-do"); from there a message can still be moved to To-do.
+  - **Admin home page card:** "2 neue Nachrichten" (like the guest room requests).
+  - **Spam/abuse protection:** limit on how many messages one phone can send per day; admin can delete
+    anything immediately.
+  - **No replies, no tickets or codes** (decided): changes should appear naturally, not as visible
+    "message received" answers, so nobody feels watched.
+  - **Open questions:**
+    1. Who sees the inbox: all admin accounts, or only `leitung` (Kerstin)?
+    2. Where is the entry point for residents: "Mehr" menu + a tile under "Alle Bereiche" on the home page?
+
 ## Done (launched 28.11.2026)
 
 - Upvotes (▲) stored per device in the database (like poll votes), so they survive updates and restarts.
