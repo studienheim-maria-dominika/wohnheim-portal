@@ -40,18 +40,16 @@ Ideas and agreed changes that are not built yet. Collected here so several can b
   - Optional 4-digit PIN per floor (off by default), remembered on the phone after the first entry.
   - Floor text and PIN are set/changed by the **Coordinator** login (`dienstleiter`) and the admin.
   - **Changed after the demo (do this for the live version):**
-    - **PIN applies to everyone, Coordinators included.** No login opens a floor without its PIN, so
-      coordinators of other areas cannot look into a floor's business. (Today Coordinator/Admin skip the PIN.)
-    - **Changing the PIN needs the old PIN** (form: old PIN + new PIN), done from inside the floor.
-    - Start state: no PIN or a default PIN `1111` (see open questions); after the floor coordinator sets
-      their own PIN, everyone needs it.
-    - **Open questions (ask before building):**
-      1. Start with **no PIN** or with **1111**? (With 1111 everyone knows the start PIN too, so either way the
-         floor coordinator should change it right away.)
-      2. **Forgotten PIN:** may the admin (`leitung`) reset a floor's PIN back to the start state, without
-         seeing the floor's contents? Otherwise a forgotten PIN locks the floor for good.
-      3. Once the PIN is required for everyone: who may edit the Küchendienst text and change the PIN,
-         anyone who opened the floor with the PIN, or only Coordinators who also know it?
+    - **Who needs the PIN (decided):**
+      - **Residents and Coordinators** need the floor PIN to open a floor (Coordinators no longer skip it), so
+        coordinators of other areas cannot look into a floor's business.
+      - **Admin (`leitung` and other admin accounts)** keeps open access to every floor without a PIN, as now.
+    - **Changing the PIN (decided):**
+      - **Coordinators:** only with the **old PIN** (form: old PIN + new PIN). When the floor has no PIN yet,
+        the first PIN is set without an old one.
+      - **Admin:** can set, change or remove a floor's PIN **without** the old PIN (e.g. when it is forgotten).
+    - **Start state (decided):** floors launch with **no PIN**. The floor coordinator sets the first PIN.
+    - Küchendienst text: edited by Coordinators (inside the floor, so with the PIN) and the admin, as now.
 
   **Calendar**
   - Starts as a plain empty month calendar. Browsing up to 12 months ahead (and back to the first plan).
