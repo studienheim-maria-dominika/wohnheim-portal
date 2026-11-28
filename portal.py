@@ -2480,7 +2480,8 @@ def kd_cell(d, room, prev_room, hues, *, outside=False, today=None, mine_key="",
         cls.append("none")
     if today and d == today:
         cls.append("today")
-    num = f'<span class="kd-num">{d.day}</span>'
+    num_txt = (f"{d.day}.{d.month}." if lang == "de" else f"{d.day}/{d.month}") if (pick and (d.day == 1 or first_visible)) else str(d.day)
+    num = f'<span class="kd-num">{num_txt}</span>'
     if pick:
         past = today and d < today
         label_txt = f"{kd_short(d, lang)} {room or ''}".strip()
@@ -2520,43 +2521,21 @@ def kd_pick_html(f, lang, today, weeks):
     start = monday_of(today)
     end = start + timedelta(days=7 * weeks - 1)
     overrides = kd_overrides(f, start - timedelta(days=1), end)
-    head = '<span></span>' + "".join(f"<span>{w}</span>" for w in WEEKDAYS[lang])
+    head = "".join(f"<span>{w}</span>" for w in WEEKDAYS[lang])
     rows, prev = "", kd_room_on(plans, overrides, start - timedelta(days=1))
     seen = []
     for w in range(weeks):
         monday = start + timedelta(days=7 * w)
-        row = f'<span class="kd-kw">{"KW" if lang == "de" else "Wk"} {monday.isocalendar()[1]}<small>{monday.day}.{monday.month}.</small></span>'
+        row = ""
         for i in range(7):
             d = monday + timedelta(days=i)
             room = kd_room_on(plans, overrides, d)
             if d >= today:
                 kd_seen(seen, room)
-            row += kd_cell(d, room, prev, hues, today=today, first_visible=(i == 0), pick=True, lang=lang)
+            row += kd_cell(d, room, prev, hues, today=today, first_visible=(w == 0 and i == 0), pick=True, lang=lang)
             prev = room
         rows += row
     return f'<div class="kd-cal kd-pick"><div class="kd-head">{head}</div><div class="kd-grid">{rows}</div></div>' + kd_legend_html(f, seen)
-
-
-def kd_next_weeks_html(f, lang, today, my_room, count=8):
-    plans = kd_plans(f)
-    if not plans:
-        return ""
-    hues = kd_hues(f)
-    start = monday_of(today)
-    overrides = kd_overrides(f, start, start + timedelta(days=7 * count))
-    items = ""
-    for w in range(count):
-        monday = start + timedelta(days=7 * w)
-        room = kd_week_room(plans, monday)
-        if not room:
-            continue
-        swapped = any((monday + timedelta(days=i)).isoformat() in overrides for i in range(7))
-        mine = " mine" if my_room and kd_norm(room) == kd_norm(my_room) else ""
-        note = f'<span class="kd-note">{"Tausch" if lang == "de" else "swap"}</span>' if swapped else ""
-        items += (f'<li class="kd-week{mine}" style="--h:{kd_hue(hues, room)}"><span class="kd-when">'
-                  f'{"KW" if lang == "de" else "Wk"} {monday.isocalendar()[1]} · {kd_range(monday, monday + timedelta(days=6), lang)}</span>'
-                  f'<span class="kd-room">{esc(room)}</span>{note}</li>')
-    return f'<ul class="kd-weeks">{items}</ul>' if items else ""
 
 
 def kd_legend_html(f, rooms):
@@ -2616,7 +2595,6 @@ FLOOR_TEXT = {
         "kd_no_plan": "No rota yet. Create one with “Edit rota”: enter the rooms in order and the first week.",
         "kd_edit_plan": "Edit rota",
         "kd_swap_once": "Swap once",
-        "kd_next_weeks": "Next weeks",
         "kd_changes": "Changes",
         "kd_no_changes": "No changes yet.",
         "kd_undo": "Undo last change",
@@ -2701,7 +2679,6 @@ FLOOR_TEXT = {
         "kd_no_plan": "Noch kein Plan. Lege ihn unter „Plan bearbeiten“ an: Zimmer in der richtigen Reihenfolge und die erste Woche eintragen.",
         "kd_edit_plan": "Plan bearbeiten",
         "kd_swap_once": "Einmal tauschen",
-        "kd_next_weeks": "Nächste Wochen",
         "kd_changes": "Änderungen",
         "kd_no_changes": "Noch keine Änderungen.",
         "kd_undo": "Letzte Änderung rückgängig",
@@ -4155,8 +4132,6 @@ class Portal(BaseHTTPRequestHandler):
                                 + ("" if plans else f'<p class="kd-empty">{esc(t["kd_no_plan"])}</p>')
                                 + f'<div class="kd-monthbar">{nav_prev}<strong>{MONTHS[lang][shown.month - 1]} {shown.year}</strong>{nav_next}{today_link}</div>'
                                 + cal + actions + "</section>")
-                    weeks = kd_next_weeks_html(f, lang, today, my_here)
-                    weeks_html = f'<section class="kd-section"><h2>{esc(t["kd_next_weeks"])}</h2>{weeks}</section>' if weeks else ""
 
                     # change history
                     logs = list(db.execute("SELECT * FROM kd_log WHERE floor=? ORDER BY id DESC LIMIT 15", (f,)))
@@ -4196,7 +4171,7 @@ class Portal(BaseHTTPRequestHandler):
                                     + "</div></details>")
 
                     body = (f'<div class="act-top-bar"><a href="/etagen">{esc(t["kd_back_floors"])}</a></div>'
-                            f'{me_html}{calendar}{weeks_html}{changes_html}{info_html}{tracker}{settings}{lightbox}'
+                            f'{me_html}{calendar}{changes_html}{info_html}{tracker}{settings}{lightbox}'
                             + asset_script("photo.js"))
                 elif parts[3] == "plan":
                     title = t["kd_plan_title"].format(floor=f)
@@ -4221,7 +4196,7 @@ class Portal(BaseHTTPRequestHandler):
                         sfx = (f' ({t["kd_this_week_sfx"]})' if mo == monday_of(today)
                                else f' ({t["kd_next_week_sfx"]})' if mo == next_mon else "")
                         day_txt = f"{mo.day}.{mo.month}.{mo.year}" if lang == "de" else f"{mo.day}/{mo.month}/{mo.year}"
-                        label = f'{WEEKDAYS[lang][0]} {day_txt} · {"KW" if lang == "de" else "Wk"} {mo.isocalendar()[1]}{sfx}'
+                        label = f'{WEEKDAYS[lang][0]} {day_txt}{sfx}'
                         start_opts += f'<option value="{mo.isoformat()}"{" selected" if mo == next_mon else ""}>{esc(label)}</option>'
                     body = (f'<p><a href="/etagen/{f}">{esc(t["kd_back_floor"].format(floor=f))}</a></p>'
                             f'<p class="editable-msg">{esc(t["kd_plan_intro"])}</p>'

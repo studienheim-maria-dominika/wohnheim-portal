@@ -1991,9 +1991,9 @@ footer a { color: inherit; text-decoration: underline; text-underline-offset: 0.
 .kd-status-mine strong { color: var(--accent-strong); font-size: 0.92rem; }
 
 /* room colours: --h is the hue chosen for each room */
-.kd-chip, .kd-day:not(.none), .kd-week, .kd-legend span { --kd-bg: hsl(var(--h) 80% 90%); --kd-ink: hsl(var(--h) 65% 28%); --kd-line: hsl(var(--h) 55% 72%); }
+.kd-chip, .kd-day:not(.none), .kd-legend span { --kd-bg: hsl(var(--h) 80% 90%); --kd-ink: hsl(var(--h) 65% 28%); --kd-line: hsl(var(--h) 55% 72%); }
 @media (prefers-color-scheme: dark) {
-  .kd-chip, .kd-day:not(.none), .kd-week, .kd-legend span { --kd-bg: hsl(var(--h) 35% 24%); --kd-ink: hsl(var(--h) 80% 82%); --kd-line: hsl(var(--h) 40% 40%); }
+  .kd-chip, .kd-day:not(.none), .kd-legend span { --kd-bg: hsl(var(--h) 35% 24%); --kd-ink: hsl(var(--h) 80% 82%); --kd-line: hsl(var(--h) 40% 40%); }
 }
 .kd-chip { display: inline-block; padding: 0.12rem 0.55rem; border-radius: 999px; background: var(--kd-bg); color: var(--kd-ink); border: 1px solid var(--kd-line); font-size: 0.85rem; font-weight: 650; }
 
@@ -2025,12 +2025,6 @@ footer a { color: inherit; text-decoration: underline; text-underline-offset: 0.
 .kd-legend i { width: 0.8rem; height: 0.8rem; border-radius: 4px; background: var(--kd-bg); border: 1px solid var(--kd-line); }
 .kd-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
 
-.kd-weeks { display: grid; gap: 0.3rem; margin: 0; padding: 0; list-style: none; }
-.kd-week { display: flex; align-items: center; gap: 0.6rem; padding: 0.45rem 0.7rem; background: var(--kd-bg); color: var(--kd-ink); border: 1px solid var(--kd-line); border-radius: var(--radius-xs); font-size: 0.86rem; }
-.kd-week .kd-when { flex: 1; min-width: 0; color: var(--ink); opacity: 0.8; }
-.kd-week .kd-room { font-weight: 750; }
-.kd-week.mine { box-shadow: inset 0 0 0 2px var(--kd-ink); }
-.kd-note { padding: 0 0.4rem; border-radius: 999px; background: var(--paper); color: var(--text-muted); font-size: 0.7rem; font-weight: 600; }
 
 .kd-log { display: grid; gap: 0.45rem; margin: 0 0 0.8rem; padding: 0; list-style: none; font-size: 0.86rem; }
 .kd-log li { display: grid; gap: 0.05rem; padding-bottom: 0.45rem; border-bottom: 1px solid var(--line); }
@@ -2067,9 +2061,6 @@ footer a { color: inherit; text-decoration: underline; text-underline-offset: 0.
 .kd-swaplist { margin: 0.2rem 0 0.4rem; padding-inline-start: 1.1rem; font-size: 0.84rem; color: var(--text-muted); }
 
 /* swap page: selectable days */
-.kd-pick .kd-head, .kd-pick .kd-grid { grid-template-columns: 2.6rem repeat(7, minmax(0, 1fr)); }
-.kd-kw { display: grid; align-content: center; color: var(--text-subtle); font-size: 0.68rem; font-weight: 650; line-height: 1.15; }
-.kd-kw small { font-size: 0.64rem; font-weight: 500; color: var(--text-subtle); }
 .kd-pick label.kd-day { cursor: pointer; font-weight: inherit; gap: 0; }
 .kd-pick label.kd-day input { position: absolute; opacity: 0; pointer-events: none; }
 .kd-pick label.kd-day.past { opacity: 0.4; cursor: default; }
@@ -2085,7 +2076,6 @@ footer a { color: inherit; text-decoration: underline; text-underline-offset: 0.
 @media (max-width: 640px) {
   .kd-day { min-height: 2.75rem; padding: 0.15rem 0.2rem; font-size: 0.74rem; }
   .kd-tag { font-size: 0.6rem; }
-  .kd-pick .kd-head, .kd-pick .kd-grid { grid-template-columns: 2.2rem repeat(7, minmax(0, 1fr)); }
 }
 
 /* Demo copies only: yellow label in the header */
