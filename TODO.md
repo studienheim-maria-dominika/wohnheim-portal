@@ -41,6 +41,17 @@ Ideas and agreed changes that are not built yet. Collected here so several can b
   - **Admin** opens all coordinator tools without PIN and can set/reset any section PIN without the old one.
   - Changing a PIN locks out phones that only knew the old one.
 
+- **Laundry: the phone remembers your own machine and reservation (no PIN, no typing).**
+  The machines work without the app, so nothing may make using the app harder than ignoring it.
+  - Starting or reserving stays **one tap**. The phone quietly remembers "this is mine" (anonymous device code,
+    like poll votes).
+  - **Own booking:** "Früher beendet" / cancel reservation / start during your own reservation window work with
+    one tap, as now.
+  - **Someone else's booking:** the same buttons still work (reality must win: forgotten "beendet", dead phone,
+    friend's phone), but ask first, e.g. "Das ist nicht deine Buchung. Trotzdem beenden?" or
+    "Reserviert bis 18:20 – trotzdem starten?".
+  - Limit: tied to phone + browser (ending on a laptop what was started on the phone asks once).
+
 - **Anonymous message to the administration ("Nachricht an die Verwaltung").**
   Residents often do not speak up when they fear being judged.
   - **Sending (residents):** a page with text, photos (up to 4, like notes) or both, and "Senden".
@@ -62,6 +73,13 @@ Ideas and agreed changes that are not built yet. Collected here so several can b
   - **Who sees the inbox (decided):** all admin accounts (in practice Kerstin; the other admin accounts are
     for emergencies).
   - **Entry point for residents (decided):** "Mehr" menu + a tile under "Alle Bereiche" on the home page.
+
+## On hold
+
+- **Fahrradverleih (bike rental).** Most likely one or a few house bikes (left behind, managed by Lissy;
+  fees go to upkeep): page with photo, calendar per bike, request with automatic price, Lissy confirms.
+  Idea for later: private bikes with an owner PIN (owner confirms requests). Before building: ask Lissy how many
+  bikes and prices between the flat rates (e.g. 3 weeks), and Kerstin whether private renting is okay.
 
 ## Done (launched 28.11.2026)
 
