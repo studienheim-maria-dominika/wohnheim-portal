@@ -1298,6 +1298,11 @@ img {
 .machine-card.pending { box-shadow: inset 3px 0 0 var(--warn), var(--shadow-sm); }
 .machine-card-top { display: flex; align-items: center; gap: 0.85rem; }
 .machine-card-top h3 { margin: 0 0 0.3rem; line-height: 1.25; }
+/* Cards side by side: names take one or two lines, so every name gets room for two lines (text at the bottom).
+   That keeps "Free"/"Busy" and everything below on the same height in all cards. */
+@media (min-width: 641px) {
+  .machine-card-top h3 { display: flex; align-items: flex-end; min-height: 2.5em; }
+}
 .machine-icon {
   flex: 0 0 auto;
   width: 3rem;
