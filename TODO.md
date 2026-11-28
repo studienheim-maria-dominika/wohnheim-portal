@@ -123,17 +123,17 @@ Ideas and agreed changes that are not built yet. Collected here so several can b
   - **Open question:** also show **"Zimmer ohne Termin"** (rooms that have not signed up)? Only possible for
     rooms that appear in a floor's Küchendienst plan.
 
-## On hold
+- **"Eintragliste" (sign-up list) in notes and announcements.**
+  A fourth type next to text, photo and poll; easier than a real table on phones.
+  - The post asks one question (e.g. "Allergien / Unverträglichkeiten?", "Wer bringt was mit?", "Teilnehmende");
+    below it a two-column list **Name | Antwort**.
+  - **"+ Eintragen"** adds a line (name + answer). The phone remembers your own line: change or remove it with
+    one tap; others may still correct lines (good faith).
+  - **In announcements** residents can add their own line without being able to edit the announcement itself.
+  - **Printable:** A4 portrait table **Name | Antwort | Notizen** (empty column for handwriting), via the
+    browser's print button / "Als PDF speichern".
 
-- **"Eintragliste" (sign-up list) as a fourth note type** (next to text, photo, poll). Not decided yet whether
-  it is worth it. Idea: the note asks one question (e.g. "Allergien?", "Wer bringt was mit?", "Teilnehmende"),
-  below it a two-column list Name | Antwort; "+ Eintragen" adds a line (name + answer); the phone remembers
-  your own line so you can change/remove it with one tap; others may still correct (good faith).
-  Instead of a real editable table, which is fiddly on phones. Today the same works with a normal note that
-  everyone edits (e.g. "Nesila: Gluten").
-  - **Also for announcements (e.g. Kerstin's room checks):** residents add their own line ("503 – Di ab 17 Uhr")
-    without being able to edit the announcement itself.
-  - The time-slot variant for room checks is planned separately (see "Zeitslots" under Planned).
+## On hold
 
 - **Fahrradverleih (bike rental).** Most likely one or a few house bikes (left behind, managed by Lissy;
   fees go to upkeep): page with photo, calendar per bike, request with automatic price, Lissy confirms.
