@@ -71,6 +71,14 @@ def host_allowed(value):
         return name.endswith(".local") or "." not in name
 
 
+def local_path(dest, fallback="/"):
+    """Only follow 'next' addresses on this site: '/x', never '//x' or '/\\x' (browsers read both as another website)."""
+    dest = dest or ""
+    if not dest.startswith("/") or dest.startswith("//") or "\\" in dest or any(ord(c) < 32 for c in dest):
+        return fallback
+    return dest
+
+
 def origin_allowed(origin, host):
     parts = urlparse(origin or "")
     return parts.scheme in ("http", "https") and parts.netloc.lower() == (host or "").strip().lower()
@@ -354,6 +362,8 @@ with db:
                       ("deleted_at", "INTEGER NOT NULL DEFAULT 0"), ("keep", "INTEGER NOT NULL DEFAULT 0")):
         if col not in mini_cols:
             db.execute(f"ALTER TABLE mini_activities ADD COLUMN {col} {decl}")
+    if "deleted_at" not in {r[1] for r in db.execute("PRAGMA table_info(activities)")}:
+        db.execute("ALTER TABLE activities ADD COLUMN deleted_at INTEGER NOT NULL DEFAULT 0")
     m_cols = {r[1] for r in db.execute("PRAGMA table_info(machines)")}
     for col in ("owner", "res_owner"):   # anonymous device code of who started / reserved (no names)
         if col not in m_cols:
@@ -730,7 +740,7 @@ TEXT = {
         "add_activity_btn": "Create activity",
         "open_activity_btn": "Open board",
         "delete_activity_btn": "Delete activity",
-        "remove_activity_confirm": "Delete this entire activity category and all its mini-activities, photos, notes, and budget logs?",
+        "remove_activity_confirm": "Delete this entire activity with all its mini-activities, photos, notes and budget logs? Coordinators can restore it from the bin for 1 day.",
         "back_activities": "← Back to Activities",
         "mini_activities_heading": "Mini-Activities",
         "no_minis": "No mini-activities created yet. Add one below!",
@@ -743,7 +753,7 @@ TEXT = {
         "max_participants_badge": "Max {max} participants",
         "open_mini_btn": "Open mini-activity",
         "delete_mini_btn": "Delete mini-activity",
-        "remove_mini_confirm": "Delete this mini-activity along with all its notes and budget tracker entries?",
+        "remove_mini_confirm": "Delete this mini-activity with all its notes and budget entries? Coordinators can restore it from the bin for 1 day.",
         "act_gallery_heading": "Activity Photo Gallery",
         "no_act_photos": "No photos uploaded to this activity gallery yet.",
         "add_gallery_photo_drawer": "Add photo to gallery",
@@ -1030,7 +1040,7 @@ TEXT = {
         "add_activity_btn": "Aktivität erstellen",
         "open_activity_btn": "Board öffnen",
         "delete_activity_btn": "Aktivität löschen",
-        "remove_activity_confirm": "Diese gesamte Aktivität samt aller Mini-Aktivitäten, Fotos, Notizen und Ausgaben wirklich löschen?",
+        "remove_activity_confirm": "Diese gesamte Aktivität samt aller Mini-Aktivitäten, Fotos, Notizen und Ausgaben löschen? Koordinatorinnen können sie 1 Tag lang aus dem Papierkorb wiederherstellen.",
         "back_activities": "← Zurück zu den Aktivitäten",
         "mini_activities_heading": "Mini-Aktivitäten",
         "no_minis": "Noch keine Mini-Aktivitäten erstellt. Füge unten eine hinzu!",
@@ -1043,7 +1053,7 @@ TEXT = {
         "max_participants_badge": "Max. {max} Teilnehmende",
         "open_mini_btn": "Mini-Aktivität öffnen",
         "delete_mini_btn": "Mini-Aktivität löschen",
-        "remove_mini_confirm": "Diese Mini-Aktivität samt aller Notizen und Kassen-Einträge wirklich löschen?",
+        "remove_mini_confirm": "Diese Mini-Aktivität samt aller Notizen und Kassen-Einträge löschen? Koordinatorinnen können sie 1 Tag lang aus dem Papierkorb wiederherstellen.",
         "act_gallery_heading": "Fotogalerie der Aktivität",
         "no_act_photos": "In dieser Galerie wurden noch keine Fotos hochgeladen.",
         "add_gallery_photo_drawer": "Foto zur Galerie hinzufügen",
@@ -1995,7 +2005,7 @@ def home_dashboard(t, lang, is_admin, myfloor=""):
     kd = kd_home_card(t, lang, myfloor, date.today()) if myfloor else ""
     today = date.today()
     nxt = db.execute("SELECT m.id, m.title, m.event_date, m.event_time FROM mini_activities m JOIN activities a ON m.activity_id = a.id "
-                     "WHERE m.deleted_at = 0 AND m.event_date >= ? ORDER BY m.event_date, CASE WHEN m.event_time = '' THEN '99:99' "
+                     "WHERE m.deleted_at = 0 AND a.deleted_at = 0 AND m.event_date >= ? ORDER BY m.event_date, CASE WHEN m.event_time = '' THEN '99:99' "
                      "ELSE m.event_time END LIMIT 1", (today.isoformat(),)).fetchone()
     next_act = ""
     if nxt:
@@ -2418,6 +2428,8 @@ def mini_cleanup():
                "AND event_date != '' AND event_date < ?", (now, cutoff))
     for r in list(db.execute("SELECT id FROM mini_activities WHERE deleted_at > 0 AND deleted_at < ?", (now - MINI_BIN_SECS,))):
         delete_mini_cascade(r["id"])
+    for r in list(db.execute("SELECT id FROM activities WHERE deleted_at > 0 AND deleted_at < ?", (now - MINI_BIN_SECS,))):
+        delete_activity_cascade(r["id"])
 
 
 def fmt_event(d_str, t_str, lang, today, t):
@@ -3123,7 +3135,8 @@ FLOOR_TEXT = {
         "view_soon": "Next date",
         "view_new": "Latest added",
         "bin_title": "Bin",
-        "bin_hint": "Mini-activities removed automatically 3 days after their date. They can be restored for 1 day, then they are gone for good.",
+        "bin_hint": "Deleted activities and mini-activities, and mini-activities removed automatically 3 days after their date. They can be restored for 1 day, then they are gone for good.",
+        "bin_whole_activity": "whole activity",
         "bin_restore": "Restore",
         "msg_tile": "Message to the administration",
         "msg_title": "Anonymous message to the administration",
@@ -3313,7 +3326,8 @@ FLOOR_TEXT = {
         "view_soon": "Nächster Termin",
         "view_new": "Zuletzt hinzugefügt",
         "bin_title": "Papierkorb",
-        "bin_hint": "Mini-Aktivitäten, die 3 Tage nach ihrem Datum automatisch entfernt wurden. Sie können 1 Tag lang wiederhergestellt werden, danach sind sie endgültig weg.",
+        "bin_hint": "Gelöschte Aktivitäten und Mini-Aktivitäten sowie Mini-Aktivitäten, die 3 Tage nach ihrem Datum automatisch entfernt wurden. Sie können 1 Tag lang wiederhergestellt werden, danach sind sie endgültig weg.",
+        "bin_whole_activity": "ganze Aktivität",
         "bin_restore": "Wiederherstellen",
         "msg_tile": "Nachricht an die Verwaltung",
         "msg_title": "Anonyme Nachricht an die Verwaltung",
@@ -3468,10 +3482,17 @@ class Portal(BaseHTTPRequestHandler):
         return self.reply(data, mime="image/jpeg", cache="private, max-age=600", etag=etag)
 
     def client_ip(self):
+        """Visitor address, used to pause logins after too many wrong passwords or PINs.
+        Behind the web host's proxy, only trust what the proxy itself wrote: X-Real-IP, or else the LAST
+        X-Forwarded-For entry. The first entries can be typed in by the visitor, which would let someone
+        pretend to be a new phone on every guess."""
         if TRUST_PROXY:
+            real = self.headers.get("X-Real-IP", "").strip()
+            if real:
+                return real
             fwd = self.headers.get("X-Forwarded-For", "")
             if fwd:
-                return fwd.split(",")[0].strip()
+                return fwd.split(",")[-1].strip()
         return self.client_address[0]
 
     def serve_static(self, parsed):
@@ -3690,8 +3711,7 @@ class Portal(BaseHTTPRequestHandler):
             dest = qs.get("next", ["/"])[0]
             if choice not in ("en", "de"):
                 choice = "en"
-            if not dest.startswith("/") or dest.startswith("//"):
-                dest = "/"
+            dest = local_path(dest)
             return self.redirect(dest, lang_cookie=choice)
 
         role = self.role()
@@ -4521,7 +4541,7 @@ class Portal(BaseHTTPRequestHandler):
             today = date.today()
             view = self.activity_view("cat")
             intro_html = message_block("activities_intro", lang, can_act, "/aktivitaeten") + mini_view_bar(t, "/aktivitaeten", view, True)
-            act_rows = list(db.execute("SELECT id, title FROM activities ORDER BY id DESC"))
+            act_rows = list(db.execute("SELECT id, title FROM activities WHERE deleted_at = 0 ORDER BY id DESC"))
             confirm_rm_act = esc(t["remove_activity_confirm"])
             if act_rows:
                 act_cards = []
@@ -4533,13 +4553,14 @@ class Portal(BaseHTTPRequestHandler):
                         f'<div class="room-card-body">'
                         f'<div class="act-card-text"><h3><a class="card-link" href="/aktivitaeten/{a["id"]}">{esc(a["title"])}</a></h3>'
                         f'<p class="item-meta activity-count">{esc(t["mini_activities_heading"])}: {mini_cnt}</p></div>'
-                        f'<div class="act-card-actions">'
-                        + form(
-                            "remove-activity",
-                            f'<input type="hidden" name="id" value="{a["id"]}">' + icon_control("trash", t["remove"]),
-                            extra=f'onsubmit="return confirm(\'{confirm_rm_act}\')"',
-                        )
-                        + "</div></div></article>"
+                        + (f'<div class="act-card-actions">'
+                           + form(
+                               "remove-activity",
+                               f'<input type="hidden" name="id" value="{a["id"]}">' + icon_control("trash", t["remove"]),
+                               extra=f'onsubmit="return confirm(\'{confirm_rm_act}\')"',
+                           )
+                           + "</div>" if can_act else "")
+                        + "</div></article>"
                     )
                 acts_html = f'<div class="gallery-grid">{"".join(act_cards)}</div>'
             else:
@@ -4562,18 +4583,24 @@ class Portal(BaseHTTPRequestHandler):
 
             if view != "cat":
                 rows = list(db.execute("SELECT m.*, a.title AS act_title FROM mini_activities m JOIN activities a ON m.activity_id = a.id "
-                                       "WHERE m.deleted_at = 0"))
+                                       "WHERE m.deleted_at = 0 AND a.deleted_at = 0"))
                 cards = "".join(mini_card_html(m, t, lang, today, m["act_title"]) for m in mini_sorted(rows, view, today))
                 acts_html = f'<div class="gallery-grid">{cards}</div>' if cards else f"<p>{esc(t['no_minis'])}</p>"
             bin_html = ""
             if can_act:
+                binned_acts = list(db.execute("SELECT id, title FROM activities WHERE deleted_at > 0 ORDER BY deleted_at DESC"))
                 binned = list(db.execute("SELECT m.id, m.title, m.event_date, a.title AS act_title FROM mini_activities m "
-                                         "JOIN activities a ON m.activity_id = a.id WHERE m.deleted_at > 0 ORDER BY m.deleted_at DESC"))
-                if binned:
+                                         "JOIN activities a ON m.activity_id = a.id WHERE m.deleted_at > 0 AND a.deleted_at = 0 "
+                                         "ORDER BY m.deleted_at DESC"))
+                if binned_acts or binned:
                     items = "".join(
+                        f'<li><span><strong>{esc(b["title"])}</strong> · {esc(t["bin_whole_activity"])}</span>'
+                        + form("activity-restore", f'<input type="hidden" name="id" value="{b["id"]}">' + button(t["bin_restore"], "btn-secondary btn-sm"))
+                        + "</li>" for b in binned_acts) + "".join(
                         f'<li><span><strong>{esc(b["title"])}</strong> · {esc(b["act_title"])}</span>'
                         + form("mini-restore", f'<input type="hidden" name="id" value="{b["id"]}">' + button(t["bin_restore"], "btn-secondary btn-sm"))
                         + "</li>" for b in binned)
+                    binned = binned_acts + binned
                     bin_html = (f'<details class="drawer-box"><summary>{esc(t["bin_title"])} ({len(binned)})</summary><div class="drawer-body">'
                                 f'<p class="edit-hint">{esc(t["bin_hint"])}</p><ul class="bin-list">{items}</ul></div></details>')
             act_js = asset_script("photo.js")
@@ -4581,7 +4608,7 @@ class Portal(BaseHTTPRequestHandler):
 
         elif path.startswith("/aktivitaeten/") and path[14:].isdigit():
             act_id = int(path[14:])
-            act = db.execute("SELECT id, title FROM activities WHERE id=?", (act_id,)).fetchone()
+            act = db.execute("SELECT id, title FROM activities WHERE id=? AND deleted_at = 0", (act_id,)).fetchone()
             if not act:
                 return self.reply(t["page_unavailable"], 404)
             title = act["title"]
@@ -4590,11 +4617,11 @@ class Portal(BaseHTTPRequestHandler):
             top_bar = (
                 f'<div class="act-top-bar">'
                 f'<a href="/aktivitaeten">{esc(t["back_activities"])}</a>'
-                + form(
+                + (form(
                     "remove-activity",
                     f'<input type="hidden" name="id" value="{act_id}">' + button(esc(t["delete_activity_btn"]), "btn-delete btn-sm"),
                     extra=f'onsubmit="return confirm(\'{confirm_rm_act}\')"',
-                )
+                ) if can_act else "")
                 + "</div>"
             )
 
@@ -4709,7 +4736,7 @@ class Portal(BaseHTTPRequestHandler):
                 """SELECT m.*, a.title AS activity_title
                    FROM mini_activities m
                    JOIN activities a ON m.activity_id = a.id
-                   WHERE m.id = ? AND m.deleted_at = 0""",
+                   WHERE m.id = ? AND m.deleted_at = 0 AND a.deleted_at = 0""",
                 (mini_id,),
             ).fetchone()
             if not mini:
@@ -5242,6 +5269,14 @@ class Portal(BaseHTTPRequestHandler):
         role = self.role()
         level = self.access_level()
         is_admin = level == "admin"
+        if role and data.get("mini_id"):
+            # Every budget/notes action names its tracker. If it is a floor's cash box, the floor PIN applies.
+            try:
+                tracker_floor = floor_of_mini(int(data["mini_id"][0]))
+            except ValueError:
+                tracker_floor = None
+            if tracker_floor and not self.floor_allowed(floor_row(tracker_floor), is_admin):
+                return self.reply("", 403)
         can_manage_general = level in ("admin", "dienstleiter")
         can_manage_guestroom = is_admin
         can_manage_rules_news = is_admin
@@ -5433,11 +5468,19 @@ class Portal(BaseHTTPRequestHandler):
                     )
                     dest = "/aktivitaeten"
                 elif path == "/remove-activity":
-                    delete_activity_cascade(int(val("id")))
+                    if not self.section_ok("activities", level):
+                        return self.reply("", 403)
+                    db.execute("UPDATE activities SET deleted_at=? WHERE id=? AND deleted_at = 0", (int(time.time()), int(val("id"))))
                     dest = "/aktivitaeten"
+                elif path == "/activity-restore":
+                    if not self.section_ok("activities", level):
+                        return self.reply("", 403)
+                    act_id = int(val("id"))
+                    db.execute("UPDATE activities SET deleted_at=0 WHERE id=?", (act_id,))
+                    dest = f"/aktivitaeten/{act_id}"
                 elif path == "/add-activity-photo":
                     act_id = int(val("activity_id"))
-                    if not db.execute("SELECT 1 FROM activities WHERE id=?", (act_id,)).fetchone():
+                    if not db.execute("SELECT 1 FROM activities WHERE id=? AND deleted_at = 0", (act_id,)).fetchone():
                         raise ValueError()
                     caption = data.get("caption", [""])[0].strip()
                     if len(caption) > 140:
@@ -5459,7 +5502,7 @@ class Portal(BaseHTTPRequestHandler):
                     dest = f"/aktivitaeten/{act_id}"
                 elif path == "/add-mini-activity":
                     act_id = int(val("activity_id"))
-                    if not db.execute("SELECT 1 FROM activities WHERE id=?", (act_id,)).fetchone():
+                    if not db.execute("SELECT 1 FROM activities WHERE id=? AND deleted_at = 0", (act_id,)).fetchone():
                         raise ValueError()
                     m_title = val("title", 100)
                     max_p = int(val("max_participants", 10))
@@ -5484,7 +5527,8 @@ class Portal(BaseHTTPRequestHandler):
                 elif path == "/remove-mini-activity":
                     m_id = int(val("id"))
                     act_id = int(val("activity_id"))
-                    delete_mini_cascade(m_id)
+                    db.execute("UPDATE mini_activities SET deleted_at=? WHERE id=? AND activity_id > 0 AND deleted_at = 0",
+                               (int(time.time()), m_id))
                     dest = f"/aktivitaeten/{act_id}"
                 elif path == "/mini-note-add":
                     m_id = int(val("mini_id"))
@@ -5914,7 +5958,7 @@ class Portal(BaseHTTPRequestHandler):
                     if not self.section_ok("activities", level):
                         return self.reply("", 403)
                     m_id = int(val("id"))
-                    db.execute("UPDATE mini_activities SET deleted_at=0, keep=1 WHERE id=?", (m_id,))
+                    db.execute("UPDATE mini_activities SET deleted_at=0, keep=1 WHERE id=? AND activity_id > 0", (m_id,))
                     dest = f"/mini/{m_id}"
                 elif path == "/anon-send":
                     photos = parse_note_photos(data)
@@ -5948,7 +5992,7 @@ class Portal(BaseHTTPRequestHandler):
                     if key not in SECTIONS or not can_manage_general:
                         raise ValueError()
                     nxt = data.get("next", [""])[0]
-                    dest = nxt if nxt.startswith("/") and not nxt.startswith("//") else SECTION_PATHS[key]
+                    dest = local_path(nxt, SECTION_PATHS[key])
                     pin = data.get("pin", [""])[0].strip()
                     if path == "/section-lock":
                         extra_cookies.append(f"sp_{key}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0")
@@ -6000,7 +6044,7 @@ class Portal(BaseHTTPRequestHandler):
                             raise ValueError()
                     db.execute("INSERT OR REPLACE INTO settings(key, en, de) VALUES (?,?,?)", (key, en_text, de_text))
                     next_dest = data.get("next", ["/"])[0]
-                    dest = next_dest if next_dest.startswith("/") and not next_dest.startswith("//") else "/"
+                    dest = local_path(next_dest)
 
                 # --- General Management Sectors (Admin + Dienstleiter) ---
                 elif path in ("/add-tag", "/remove-tag", "/add-machine", "/edit-machine", "/remove-machine", "/remove-duty", "/duty"):
