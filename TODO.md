@@ -34,8 +34,7 @@ Ideas and agreed changes that are not built yet. Collected here so several can b
     "message received" answers, so nobody feels watched.
   - **Who sees the inbox (decided):** all admin accounts (in practice Kerstin; the other admin accounts are
     for emergencies).
-  - **Open question:** where is the entry point for residents: "Mehr" menu + a tile under "Alle Bereiche" on
-    the home page?
+  - **Entry point for residents (decided):** "Mehr" menu + a tile under "Alle Bereiche" on the home page.
 
 ## Done (launched 28.11.2026)
 
