@@ -99,6 +99,30 @@ Ideas and agreed changes that are not built yet. Collected here so several can b
   - **Admin only:** upload (PDF, up to about 8 MB each), rename, replace the file, delete, move up/down.
   - Storage: 10 × 8 MB at most = 80 MB of the free plan's 512 MB; fine, but keep the per-file limit.
 
+- **"Zeitslots" in announcements (e.g. Kerstin's room checks).**
+  Replaces doc/table links in WhatsApp that do not fit phone screens.
+  - **Kerstin creates them in the announcement:** choose "Zeitslots" → day(s), time span (e.g. 9:00–19:00) and
+    slot length (5 / 10 / 15 min); the portal generates the slots.
+  - **Residents see a grid per day** (one tab per day): one row per hour ("9 Uhr", "10 Uhr", …), one column per
+    slot. Column headers show only the start minute: **00 05 10 15 … 55**. Free = white, taken = grey,
+    past slots disappear. Fits a phone in portrait without sideways scrolling.
+  - **Taking a slot:** tap a free box → window "Mi 3.12. · 09:15–09:20", field **Zimmer** (room number only, no
+    name; pre-filled if the phone knows "Mein Zimmer") → "Termin nehmen".
+  - **Own slot highlighted** like "Mein Zimmer" in the Küchendienst calendar (coloured box, ✓, thick border), plus a
+    bar at the top: "✓ Dein Termin: Mi 3.12. · 09:15 (503) [Freigeben]". The phone remembers your slot.
+  - **Changing:** tap another free box → "Termin von 09:15 auf 10:40 verschieben?" → one tap (old slot is freed).
+    **Cancelling:** "Freigeben" → confirm. **One slot per room** (a second slot always means moving).
+  - **Phone forgot** (cleared data / other phone): tap your slot → enter the room number → "Freigeben"
+    (light check, good faith). Others tapping a taken slot only see "09:15 · 503".
+  - **Kerstin (admin):** can free or move any slot. Her views:
+    1. **"Ablauf"**: only taken slots in time order per day ("09:00 503 · 09:05 512 …"), for the round; she can
+       tap lines to mark them "erledigt" (only visible to her).
+    2. **Print (A4 portrait):** table Zeit | Zimmer | Notizen (empty column for handwriting), one page per day.
+    3. **"Als Excel herunterladen":** file with Tag, Uhrzeit, Zimmer, sorted by time (opens directly in Excel).
+  - The slots disappear with the announcement.
+  - **Open question:** also show **"Zimmer ohne Termin"** (rooms that have not signed up)? Only possible for
+    rooms that appear in a floor's Küchendienst plan.
+
 ## On hold
 
 - **"Eintragliste" (sign-up list) as a fourth note type** (next to text, photo, poll). Not decided yet whether
@@ -109,8 +133,7 @@ Ideas and agreed changes that are not built yet. Collected here so several can b
   everyone edits (e.g. "Nesila: Gluten").
   - **Also for announcements (e.g. Kerstin's room checks):** residents add their own line ("503 – Di ab 17 Uhr")
     without being able to edit the announcement itself.
-  - **Possible variant: slot list.** Kerstin sets fixed time slots ("Di 17:00", "Di 17:30", …); each slot can be
-    taken by one room only (shows "frei" or the room), so no double bookings, which a poll cannot do.
+  - The time-slot variant for room checks is planned separately (see "Zeitslots" under Planned).
 
 - **Fahrradverleih (bike rental).** Most likely one or a few house bikes (left behind, managed by Lissy;
   fees go to upkeep): page with photo, calendar per bike, request with automatic price, Lissy confirms.
