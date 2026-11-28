@@ -39,6 +39,19 @@ Ideas and agreed changes that are not built yet. Collected here so several can b
     + a Küchendienst info text (plain text with `- ` bullets, **not** a tickable checklist).
   - Optional 4-digit PIN per floor (off by default), remembered on the phone after the first entry.
   - Floor text and PIN are set/changed by the **Coordinator** login (`dienstleiter`) and the admin.
+  - **Changed after the demo (do this for the live version):**
+    - **PIN applies to everyone, Coordinators included.** No login opens a floor without its PIN, so
+      coordinators of other areas cannot look into a floor's business. (Today Coordinator/Admin skip the PIN.)
+    - **Changing the PIN needs the old PIN** (form: old PIN + new PIN), done from inside the floor.
+    - Start state: no PIN or a default PIN `1111` (see open questions); after the floor coordinator sets
+      their own PIN, everyone needs it.
+    - **Open questions (ask before building):**
+      1. Start with **no PIN** or with **1111**? (With 1111 everyone knows the start PIN too, so either way the
+         floor coordinator should change it right away.)
+      2. **Forgotten PIN:** may the admin (`leitung`) reset a floor's PIN back to the start state, without
+         seeing the floor's contents? Otherwise a forgotten PIN locks the floor for good.
+      3. Once the PIN is required for everyone: who may edit the Küchendienst text and change the PIN,
+         anyone who opened the floor with the PIN, or only Coordinators who also know it?
 
   **Calendar**
   - Starts as a plain empty month calendar. Browsing up to 12 months ahead (and back to the first plan).
