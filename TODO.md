@@ -4,7 +4,15 @@ Ideas and agreed changes that are not built yet. Collected here so several can b
 
 ## Planned
 
-Nothing open right now.
+- **Floor change list ("Änderungen"): only the last 5, and a fresh start with each new plan.**
+  Today: the last 30 changes per floor are kept (no time limit), the page shows 15, and deleting the plan only
+  adds a "Plan gelöscht" entry.
+  Change:
+  - Show (and keep) only the **last 5 changes** per floor.
+  - When a plan is saved via **"Plan bearbeiten"** or the whole plan is **deleted**, the list is **reset**:
+    older entries disappear, and only this new action stays as the first entry, so it can still be undone
+    with "Letzte Änderung rückgängig" (otherwise a mistaken delete could not be reversed).
+  - No time-based deletion.
 
 ## Done (launched 28.11.2026)
 
