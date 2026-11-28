@@ -1,7 +1,7 @@
 """Run the portal on a web host that speaks WSGI, such as PythonAnywhere.
 
 On your own PC you still start the portal with `py portal.py`; this file is only for the web host.
-It passes each web request to the same code that portal.py uses, so both behave identically.
+It passes each web request to the same code that portal.py uses (the wohnheim/ folder), so both behave identically.
 See SETUP-PYTHONANYWHERE.md for the steps.
 """
 import http.client
@@ -20,11 +20,11 @@ if HERE not in sys.path:
 os.environ.setdefault("PORTAL_SECURE_COOKIES", "1")
 os.environ.setdefault("PORTAL_TRUST_PROXY", "1")
 
-import portal  # noqa: E402  (creates/upgrades the database on first import)
+from wohnheim import config, database, server  # noqa: E402  (creates/upgrades the database on first import)
 
 # The host only forwards requests for this site's own address, so the host-name check of the
 # stand-alone server is not needed here. The Origin check that protects forms stays active.
-portal.host_allowed = lambda value: bool(value)
+config.CHECK_HOST_NAMES = False
 
 MAX_BODY = 12_000_000
 _backup_lock = threading.Lock()
@@ -32,7 +32,7 @@ _last_backup_try = 0.0
 
 
 def _maybe_backup():
-    """Copy the database into backups/ now and then (portal.make_backup keeps the newest 10)."""
+    """Copy the database into backups/ now and then (database.make_backup keeps the newest 10)."""
     global _last_backup_try
     if time.time() - _last_backup_try < 3600:
         return
@@ -41,13 +41,13 @@ def _maybe_backup():
             return
         _last_backup_try = time.time()
         try:
-            with portal.DB_LOCK:
-                portal.make_backup()
+            with config.DB_LOCK:
+                database.make_backup()
         except Exception:
             traceback.print_exc()
 
 
-class _Request(portal.Portal):
+class _Request(server.Portal):
     """The portal's request handler, fed from a WSGI request instead of a network socket."""
 
     def __init__(self, environ):  # deliberately does not call the socket-based base __init__
