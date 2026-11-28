@@ -87,9 +87,8 @@ Ideas and agreed changes that are not built yet. Collected here so several can b
     leave time to log receipts and settle the budget). It goes to a **"Papierkorb"** that only coordinators see
     (with the Aktivitäten section PIN), where it can be **restored for 1 day**; then it is gone for good, with
     notes, photos and budget entries. Mini-activities without a date are never deleted automatically.
-  - **Open questions:**
-    1. Optional **time** next to the date (e.g. "Mo 1.12. · 20:00"): yes or no?
-    2. Who may change the date: **everyone** (like notes, good faith) or only coordinators with the section PIN?
+  - **Time (decided):** optional time next to the date, e.g. "Mo 1.12. · 20:00" (date can be set without time).
+  - **Who changes date/time (decided):** everyone, like notes (good faith).
 
 ## On hold
 
