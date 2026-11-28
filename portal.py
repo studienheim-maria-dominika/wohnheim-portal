@@ -29,6 +29,7 @@ if hasattr(time, "tzset"):   # Linux/macOS (the web host). On Windows the PC's o
     time.tzset()
 
 ROOT = Path(__file__).resolve().parent
+DEMO_MODE = (ROOT / "DEMO.md").exists()   # demo copies carry DEMO.md: they show a yellow DEMO label
 STATIC = ROOT / "static"
 BACKUPS = ROOT / "backups"
 BEDDING_FEE = 10
@@ -1948,7 +1949,8 @@ def page(title, body, nav="", lang="en", current_path="/", compact_title=False, 
     elif level == "admin":
         role_badge = f'<span class="role-badge admin">{esc(t["admin"])}</span>'
 
-    header_right = f'<div class="header-actions">{role_badge}{switcher}{nav}</div>'
+    demo_badge = '<span class="demo-badge" title="Demo / Testdaten">DEMO</span>' if DEMO_MODE else ""
+    header_right = f'<div class="header-actions">{demo_badge}{role_badge}{switcher}{nav}</div>'
     if path_only.startswith("/objekte"):
         theme_cls = "theme-1"
     elif path_only.startswith("/gast") or path_only.startswith("/danke"):

@@ -6,17 +6,20 @@ It runs only on this computer. **The live site is not changed in any way.**
 ## Start it
 
 1. Unzip into a **new folder** (do not unzip over your existing portal folder).
-2. Open the folder in VS Code and press **F5** → "Portal (this PC only)", **or** open a terminal in the folder and run:
+2. In VS Code: **File → Open Folder…** and choose **this** demo folder (F5 always starts the folder that is open).
+   Press **F5** → "DEMO portal (this PC only)", **or** open a terminal in this folder and run:
 
    ```
-   py portal.py
+   py portal.py --port 8766
    ```
 
-   (macOS/Linux: `python3 portal.py`)
-3. The browser (e.g. Edge) opens **http://127.0.0.1:8765**. Stop with **Ctrl+C** in the terminal.
-   If another copy of the portal is already running on this PC, stop it first.
+   (macOS/Linux: `python3 portal.py --port 8766`)
+3. The browser (e.g. Edge) opens **http://127.0.0.1:8766**. Stop with **Ctrl+C** in the terminal.
+   The demo uses its own address (port **8766**), so it never mixes with your normal copy (8765).
+   Check: the header shows a yellow **DEMO** label (also on the login page). No label = you are looking at your normal copy.
+   If Edge fills in a saved password, delete it and type the demo password.
 
-**Show it on a phone** (same Wi-Fi): start with `py portal.py --lan` and type the address the terminal prints into the phone.
+**Show it on a phone** (same Wi-Fi): start with `py portal.py --port 8766 --lan` and type the address the terminal prints into the phone.
 
 ## Demo logins
 
@@ -50,6 +53,6 @@ It runs only on this computer. **The live site is not changed in any way.**
 
 Dieser Ordner ist eine **Vorschau**: das komplette Portal plus der neue Bereich **„Etagen“** mit
 Küchendienst-Plan, Tausch-Funktion und Etagenkasse, gefüllt mit Beispieldaten. Er läuft nur auf diesem
-Computer; die echte Seite bleibt unverändert. Starten mit `py portal.py` (öffnet den Browser),
+Computer; die echte Seite bleibt unverändert. Starten mit `py portal.py --port 8766` (öffnet den Browser auf http://127.0.0.1:8766),
 Anmeldung als Bewohner mit `demo-bewohner`. Etage 3 hat den PIN **1234**.
 Wenn der Bereich gefällt, wird er in die echte Seite übernommen.
