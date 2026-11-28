@@ -120,8 +120,9 @@ Ideas and agreed changes that are not built yet. Collected here so several can b
     2. **Print (A4 portrait):** table Zeit | Zimmer | Notizen (empty column for handwriting), one page per day.
     3. **"Als Excel herunterladen":** file with Tag, Uhrzeit, Zimmer, sorted by time (opens directly in Excel).
   - The slots disappear with the announcement.
-  - **Open question:** also show **"Zimmer ohne Termin"** (rooms that have not signed up)? Only possible for
-    rooms that appear in a floor's Küchendienst plan.
+  - **"Zimmer ohne Termin" (decided):** shown to Kerstin (admin only) **only when 5 or fewer rooms are still
+    without a slot**, so it is a short reminder list near the end, not a huge list from the first day.
+    Room list taken from the floors' current Küchendienst plans (rooms not in any plan cannot be listed).
 
 - **"Eintragliste" (sign-up list) in notes and announcements.**
   A fourth type next to text, photo and poll; easier than a real table on phones.
