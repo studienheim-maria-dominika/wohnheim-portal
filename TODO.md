@@ -28,8 +28,10 @@ Ideas and agreed changes that are not built yet. Collected here so several can b
   All coordinators share one Coordinator password; a PIN per section keeps e.g. a laundry coordinator from
   editing the activity gallery. Some honesty is still assumed.
   - **Residents: no change.** Everything residents can do stays open without any PIN.
-  - Coordinator tools of a section appear only after "Koordination freischalten" (🔒) with that section's PIN;
-    the phone remembers it. The PIN of one section opens nothing elsewhere.
+  - Coordinator tools of a section appear only after "Koordination freischalten" (🔒) with that section's PIN.
+    **Very important: the phone remembers it** (like the floor PINs: about a year, until the PIN is changed or
+    the browser data is cleared), so a coordinator enters each PIN only once per phone. The phone stores only
+    a derived access code, never the PIN itself. The PIN of one section opens nothing elsewhere.
   - Sections and what the PIN unlocks: Waschmaschinen (machines, reservation time, info text),
     Tauschschrank (remove items, tags, time limit, info text), Aktivitäten (categories, gallery, info texts),
     Hausdienste (duties, info text). Etagen keep their own floor PINs. Gästezimmer and Infos & Regeln are
