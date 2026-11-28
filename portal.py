@@ -20,7 +20,7 @@ from html import escape
 from http import cookies
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, quote, urlparse
+from urllib.parse import parse_qs, quote, unquote, urlparse
 
 # The house is in Germany: show and read clock times in German time (summer/winter time included),
 # even when the web host's computer runs on UTC. Change with the PORTAL_TZ environment variable.
@@ -29,6 +29,7 @@ if hasattr(time, "tzset"):   # Linux/macOS (the web host). On Windows the PC's o
     time.tzset()
 
 ROOT = Path(__file__).resolve().parent
+DEMO_MODE = (ROOT / "DEMO.md").exists()   # demo copies carry DEMO.md: they show a yellow DEMO label
 STATIC = ROOT / "static"
 BACKUPS = ROOT / "backups"
 BEDDING_FEE = 10
@@ -351,6 +352,18 @@ with db:
     for table in ("announcements", "mini_notes"):
         if "poll" not in {r[1] for r in db.execute(f"PRAGMA table_info({table})")}:
             db.execute(f"ALTER TABLE {table} ADD COLUMN poll TEXT NOT NULL DEFAULT ''")
+    db.executescript("""
+    CREATE TABLE IF NOT EXISTS floors (id INTEGER PRIMARY KEY, mini_id INTEGER, pin TEXT NOT NULL DEFAULT '',
+        info TEXT NOT NULL DEFAULT '', info_at INTEGER NOT NULL DEFAULT 0);
+    CREATE TABLE IF NOT EXISTS kd_plans (id INTEGER PRIMARY KEY AUTOINCREMENT, floor INTEGER NOT NULL, start TEXT NOT NULL,
+        names TEXT NOT NULL, first INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL DEFAULT 0);
+    CREATE TABLE IF NOT EXISTS kd_swaps (id INTEGER PRIMARY KEY AUTOINCREMENT, floor INTEGER NOT NULL, grp INTEGER NOT NULL,
+        day TEXT NOT NULL, room TEXT NOT NULL, orig TEXT NOT NULL, label TEXT NOT NULL DEFAULT '');
+    CREATE INDEX IF NOT EXISTS kd_swaps_day ON kd_swaps(floor, day);
+    CREATE TABLE IF NOT EXISTS kd_colors (floor INTEGER NOT NULL, name TEXT NOT NULL, color INTEGER NOT NULL, PRIMARY KEY (floor, name));
+    CREATE TABLE IF NOT EXISTS kd_log (id INTEGER PRIMARY KEY AUTOINCREMENT, floor INTEGER NOT NULL, created_at INTEGER NOT NULL,
+        summary TEXT NOT NULL, snapshot TEXT NOT NULL);
+    """)
     db.execute("CREATE TABLE IF NOT EXISTS note_photos (id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, "
                "note_id INTEGER NOT NULL, image BLOB NOT NULL, thumb BLOB, created_at INTEGER NOT NULL DEFAULT 0)")
     db.execute("CREATE INDEX IF NOT EXISTS note_photos_note ON note_photos(kind, note_id)")
@@ -1701,6 +1714,12 @@ FIELD_LABELS = {
     "filename": ("File", "Datei"),
     "poll": ("Poll answers: 2 to 8 lines", "Umfrage-Antworten: 2 bis 8 Zeilen"),
     "photos": ("Photos: up to 4 (JPEG, PNG or WebP)", "Fotos: höchstens 4 (JPEG, PNG oder WebP)"),
+    "names": ("Rooms: every line filled, no name twice", "Zimmer: jede Zeile ausfüllen, kein Name doppelt"),
+    "start": ("Start week", "Startwoche"),
+    "days": ("Days", "Tage"),
+    "swap_two": ("For a swap, tap days of exactly two different rooms", "Für einen Tausch Tage von genau zwei verschiedenen Zimmern antippen"),
+    "cover_same": ("Choose only days that do not already belong to that room", "Nur Tage wählen, die nicht schon zu diesem Zimmer gehören"),
+    "pin": ("PIN: 4 digits", "PIN: 4 Ziffern"),
 }
 
 NAV_ITEMS = [
@@ -1711,11 +1730,12 @@ NAV_ITEMS = [
     ("activities", "/aktivitaeten", "activities_nav"),
     ("laundry", "/wasch", "laundry"),
     ("shelf", "/objekte", "shelf"),
+    ("floors", "/etagen", "floors_nav"),
 ]
 SECTION_PREFIXES = (
     ("/regeln", "rules"), ("/gast", "guest"), ("/danke", "guest"), ("/dienste", "duties"),
     ("/aktivitaeten", "activities"), ("/mini", "activities"), ("/wasch", "laundry"),
-    ("/objekte", "shelf"), ("/admin", "admin"),
+    ("/objekte", "shelf"), ("/admin", "admin"), ("/etagen", "floors"),
 )
 TAB_ICONS = {
     "home": "M3 11.5 12 4l9 7.5 M5.5 10v10h13V10 M10 20v-5.5h4V20",
@@ -1726,6 +1746,7 @@ TAB_ICONS = {
     "guest": "M3 19V6 M3 15h18v4 M21 15v-3.5a2.5 2.5 0 0 0-2.5-2.5H11v6 M6.5 12.5a1.8 1.8 0 1 0 0-3.6 1.8 1.8 0 0 0 0 3.6z",
     "duties": "M9 5h11 M9 12h11 M9 19h11 M3.5 5l1.2 1.2L7 4 M3.5 12l1.2 1.2L7 11 M3.5 19l1.2 1.2L7 18",
     "rules": "M4 10v4 M4 10l12-5v14L4 14 M16 9.5a3 3 0 0 1 0 5 M7 14.5l1.2 5h3l-1-4.2",
+    "floors": "M4 21V4.5h10V21 M14 9h6v12 M2.5 21h19 M7 8h.01 M10.5 8h.01 M7 11.5h.01 M10.5 11.5h.01 M7 15h.01 M10.5 15h.01 M17 13h.01 M17 16.5h.01",
     "admin": "M12 3l7.5 3v5.5c0 4.6-3.2 8.3-7.5 9.5-4.3-1.2-7.5-4.9-7.5-9.5V6z M9.5 12l1.8 1.8 3.4-3.6",
 }
 CHEVRON = '<svg class="chev" aria-hidden="true" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg>'
@@ -1760,12 +1781,13 @@ def tab_bar(t, section, show_admin):
         cur = ' aria-current="page"' if key == section else ""
         cells += ('<a class="tab tab-%s" href="%s"%s><svg aria-hidden="true" viewBox="0 0 24 24"><path d="%s"/></svg>'
                   '<span>%s</span></a>' % (key, url, cur, TAB_ICONS[key], esc(t[label])))
-    more = [("rules", "/regeln", "rules_nav"), ("guest", "/gast", "guest_room"), ("duties", "/dienste", "house_duties")]
+    more = [("floors", "/etagen", "floors_nav"), ("rules", "/regeln", "rules_nav"), ("guest", "/gast", "guest_room"),
+            ("duties", "/dienste", "house_duties")]
     if show_admin:
         more.append(("admin", "/admin", "admin_settings"))
     more.append(("install", "/app", "install_nav"))
     sheet = "".join(_link(url, t[label], key == section) for key, url, label in more)
-    active = " active" if section in ("rules", "guest", "duties", "admin") else ""
+    active = " active" if section in ("floors", "rules", "guest", "duties", "admin") else ""
     cells += ('<details class="more-menu%s"><summary class="tab tab-more"><svg aria-hidden="true" viewBox="0 0 24 24">'
               '<path d="%s"/></svg><span>%s</span></summary><div class="more-sheet">%s</div></details>'
               % (active, TAB_ICONS["more"], esc(t["tab_more"]), sheet))
@@ -1820,7 +1842,7 @@ def taken_items_html(t):
     )
 
 
-def home_dashboard(t, lang, is_admin):
+def home_dashboard(t, lang, is_admin, myfloor=""):
     """The 'Right now' cards on the home page: laundry, news, shelf and guest room at a glance."""
     machines = list(db.execute("SELECT * FROM machines ORDER BY id ASC"))
     free = sum(1 for m in machines if m["status"] == "free")
@@ -1882,7 +1904,8 @@ def home_dashboard(t, lang, is_admin):
                  f'<p class="live-big">{esc(label)}</p></a>')
     else:
         shelf = shelf.replace('class="live-card live-shelf"', 'class="live-card live-shelf wide"', 1)
-    return f'<div class="live-grid">{laundry}{news}{shelf}{guest}</div>'
+    kd = kd_home_card(t, lang, myfloor, date.today()) if myfloor else ""
+    return f'<div class="live-grid">{kd}{laundry}{news}{shelf}{guest}</div>'
 
 
 def install_page_html(t):
@@ -1926,7 +1949,8 @@ def page(title, body, nav="", lang="en", current_path="/", compact_title=False, 
     elif level == "admin":
         role_badge = f'<span class="role-badge admin">{esc(t["admin"])}</span>'
 
-    header_right = f'<div class="header-actions">{role_badge}{switcher}{nav}</div>'
+    demo_badge = '<span class="demo-badge" title="Demo / Testdaten">DEMO</span>' if DEMO_MODE else ""
+    header_right = f'<div class="header-actions">{demo_badge}{role_badge}{switcher}{nav}</div>'
     if path_only.startswith("/objekte"):
         theme_cls = "theme-1"
     elif path_only.startswith("/gast") or path_only.startswith("/danke"):
@@ -1939,6 +1963,8 @@ def page(title, body, nav="", lang="en", current_path="/", compact_title=False, 
         theme_cls = "theme-6"
     elif path_only.startswith("/aktivitaeten") or path_only.startswith("/mini"):
         theme_cls = "theme-7"
+    elif path_only.startswith("/etagen"):
+        theme_cls = "theme-3"
     elif path_only.startswith("/dienstleiter"):
         theme_cls = "theme-dienstleiter"
     elif path_only.startswith("/admin"):
@@ -1977,6 +2003,755 @@ def page(title, body, nav="", lang="en", current_path="/", compact_title=False, 
         f'<main id="main"><h1{h1_cls}>{esc(title)}</h1>{body}</main>'
         f"<footer>{t['footer']} · <a href=\"/app\">{esc(t['install_nav'])}</a></footer>{tabbar}{asset_script('app.js')}</body></html>"
     )
+
+
+def tracker_html(mini, mini_id, t, summary=None):
+    """Shared budget & expense tracker (mini-activities and floors). Returns (tracker drawer, receipt lightbox)."""
+    # 2. Integrated Budget & Expense Tracker
+    rate = float(mini["contribution"] or 0)
+    carry_over = float(mini["starting_balance"] or 0)
+    members = list(db.execute("SELECT * FROM mini_members WHERE mini_id=? ORDER BY id ASC", (mini_id,)))
+    logs = list(db.execute("SELECT * FROM mini_logs WHERE mini_id=? ORDER BY id DESC", (mini_id,)))
+
+    paid_members = [m for m in members if m["paid"]]
+    contributions_total = round(len(paid_members) * rate, 2)
+    total_took_out = round(sum(float(l["took_out"] or 0) for l in logs), 2)
+    total_put_back = round(sum(float(l["put_back"] or 0) for l in logs), 2)
+    net_spent = round(total_took_out - total_put_back, 2)
+    current_balance = round(carry_over + contributions_total - net_spent, 2)
+
+    rate_str = fmt_money(rate)
+    paid_sub = t["tracker_paid_count"].format(paid=len(paid_members), total=len(members), rate=rate_str)
+
+    balance_card = (
+        f'<div class="tracker-balance-card">'
+        f'<div class="tracker-bal-hero">'
+        f'<div class="tracker-bal-kicker">{esc(t["tracker_balance_title"])}</div>'
+        f'<div class="tracker-bal-amount">{esc(fmt_money(current_balance))}</div>'
+        f'</div>'
+        f'<div class="tracker-bal-grid">'
+        f'<div><div class="tracker-stat-lbl">{esc(t["tracker_contrib_lbl"])}</div>'
+        f'<div class="tracker-stat-val">{esc(fmt_money(contributions_total))}</div>'
+        f'<div class="tracker-stat-sub">{esc(paid_sub)}</div></div>'
+        f'<div><div class="tracker-stat-lbl">{esc(t["tracker_net_spent_lbl"])}</div>'
+        f'<div class="tracker-stat-val">{esc(fmt_money(net_spent))}</div>'
+        f'<div class="tracker-stat-sub">{esc(t["tracker_net_sub"])}</div></div>'
+        f'<div><div class="tracker-stat-lbl">{esc(t["tracker_carry_lbl"])}</div>'
+        f'<div class="tracker-stat-val">{esc(fmt_money(carry_over))}</div>'
+        f'<div class="tracker-stat-sub">{esc(t["tracker_carry_sub"])}</div></div>'
+        f"</div></div>"
+    )
+
+    rate_input_val = f"{rate:.2f}".replace(".", ",")
+    carry_input_val = f"{carry_over:.2f}".replace(".", ",")
+    settings_drawer = (
+        f'<details class="drawer-box">'
+        f"<summary>{esc(t['tracker_settings_drawer'])}</summary>"
+        f'<div class="drawer-body">'
+        + form(
+            "mini-budget-settings",
+            f'<input type="hidden" name="mini_id" value="{mini_id}">'
+            f'<div class="date-pair">'
+            f'<label>{esc(t["tracker_rate_label"])}<input type="text" inputmode="decimal" name="contribution" value="{esc(rate_input_val)}" required></label>'
+            f'<label>{esc(t["tracker_start_label"])}<input type="text" inputmode="decimal" name="starting_balance" value="{esc(carry_input_val)}" required></label>'
+            f"</div>"
+            + button(t["tracker_save_settings"], "btn-sm"),
+        )
+        + "</div></details>"
+    )
+
+    member_cards = []
+    for mem in members:
+        is_paid = bool(mem["paid"])
+        m_cls = "tracker-member-btn paid" if is_paid else "tracker-member-btn"
+        date_txt = (
+            f"✓ {fmt_date(mem['paid_date'])}" if (is_paid and mem["paid_date"])
+            else (t["tracker_paid_badge"] if is_paid else t["tracker_unpaid_badge"].format(rate=rate_str))
+        )
+        member_cards.append(
+            f'<div class="tracker-member-item">'
+            + form(
+                "mini-member-toggle",
+                f'<input type="hidden" name="id" value="{mem["id"]}">'
+                f'<input type="hidden" name="mini_id" value="{mini_id}">'
+                f'<button type="submit" class="{m_cls}">'
+                f'<div class="tracker-mem-name">{esc(mem["name"])}</div>'
+                f'<div class="tracker-mem-date">{esc(date_txt)}</div>'
+                f"</button>",
+                extra='class="tracker-toggle-form"',
+            )
+            + form(
+                "mini-member-remove",
+                f'<input type="hidden" name="id" value="{mem["id"]}">'
+                f'<input type="hidden" name="mini_id" value="{mini_id}">'
+                f'<button type="submit" class="tracker-mem-del" title="{esc(t["remove"])}">✕</button>',
+                extra='class="tracker-del-form"',
+            )
+            + "</div>"
+        )
+
+    members_grid_html = (
+        f'<div class="tracker-members-grid">{"".join(member_cards)}</div>'
+        if member_cards
+        else ""
+    )
+
+    add_member_form = form(
+        "mini-member-add",
+        f'<input type="hidden" name="mini_id" value="{mini_id}">'
+        f'<div class="tracker-add-row">'
+        f'<input type="text" name="name" maxlength="60" placeholder="{esc(t["tracker_add_member_ph"])}" required>'
+        f'<button type="submit">{esc(t["tracker_add_member_btn"])}</button>'
+        f"</div>",
+    )
+
+    today_ddmmyyyy = date.today().strftime("%d/%m/%Y")
+    datalist_opts = "".join(f'<option value="{esc(mem["name"])}"></option>' for mem in members)
+
+    log_expense_drawer = (
+        f'<details class="drawer-box">'
+        f"<summary>{esc(t['tracker_log_drawer'])}</summary>"
+        f'<div class="drawer-body">'
+        + form(
+            "mini-log-add",
+            f'<input type="hidden" name="mini_id" value="{mini_id}">'
+            f'<input type="hidden" name="items_json" id="tracker-items-json" value="[]">'
+            f'<input type="hidden" name="receipts_json" id="tracker-receipts-json" value="[]">'
+            f'<div class="date-pair">'
+            f'<label>{esc(t["tracker_log_date"])}<input type="text" name="log_date" value="{today_ddmmyyyy}" maxlength="20" required></label>'
+            f'<label>{esc(t["tracker_log_person"])}<input type="text" name="person" list="mini-member-list" maxlength="80" placeholder="{esc(t["tracker_log_person_ph"])}" required></label>'
+            f"</div>"
+            f'<datalist id="mini-member-list">{datalist_opts}</datalist>'
+            f'<div class="date-pair">'
+            f'<label>{esc(t["tracker_took_out"])}<input type="text" inputmode="decimal" name="took_out" id="tracker-took-out" placeholder="10,00"></label>'
+            f'<label>{esc(t["tracker_put_back"])}<input type="text" inputmode="decimal" name="put_back" id="tracker-put-back" placeholder="2,50"></label>'
+            f"</div>"
+            f'<div id="tracker-formula-preview" class="tracker-formula-bar" '
+            f'data-change-lbl="{esc(t["tracker_fund_change"])}" data-items-lbl="{esc(t["tracker_items_total"])}">'
+            f'<span>{esc(t["tracker_fund_change"])}: <strong>0,00 €</strong></span>'
+            f'<span> | </span>'
+            f'<span>{esc(t["tracker_items_total"])}: <strong>0,00 €</strong></span>'
+            f"</div>"
+            f'<div class="tracker-items-block">'
+            f'<div class="tracker-items-head">'
+            f'<span class="field-title">{esc(t["tracker_items_heading"])}</span>'
+            f'<button type="button" id="tracker-add-item-btn" class="btn-secondary btn-sm">{esc(t["tracker_add_item_btn"])}</button>'
+            f"</div>"
+            f'<div id="tracker-item-rows" data-placeholder="{esc(t["tracker_item_ph"])}"></div>'
+            f"</div>"
+            f'<label>{esc(t["tracker_receipts_label"])}'
+            f'<input type="file" id="tracker-receipt-input" accept="image/jpeg,image/png,image/webp" multiple></label>'
+            f'<div id="tracker-receipt-previews" class="tracker-thumb-row"></div>'
+            + f'<button type="submit" id="tracker-log-submit">{esc(t["tracker_save_log_btn"])}</button>',
+            extra='id="tracker-log-form"',
+        )
+        + "</div></details>"
+    )
+
+    log_cards = []
+    for lg in logs:
+        net_val = round(float(lg["put_back"] or 0) - float(lg["took_out"] or 0), 2)
+        net_cls = "tracker-net-badge neg" if net_val < 0 else "tracker-net-badge pos"
+        try:
+            parsed_items = json.loads(lg["items_json"] or "[]")
+        except ValueError:
+            parsed_items = []
+        if parsed_items:
+            items_txt = ", ".join(
+                f"{esc(it.get('name') or 'Item')} ({esc(fmt_money(it.get('amount', 0)))})"
+                for it in parsed_items
+            )
+        else:
+            items_txt = esc(t["tracker_no_items_listed"])
+
+        photos = list(db.execute("SELECT id FROM mini_log_photos WHERE log_id=? ORDER BY id ASC", (lg["id"],)))
+        thumbs_html = ""
+        if photos:
+            cap_prefix = f"{lg['log_date']} · {lg['person']}"
+            thumbs_html = '<div class="tracker-thumb-row">' + "".join(
+                f'<button type="button" class="tracker-thumb-btn js-lightbox-trigger" '
+                f'data-src="/receipt-foto/{p["id"]}" data-caption="{esc(cap_prefix)}">'
+                f'<img src="/receipt-foto/{p["id"]}" alt="Receipt">'
+                f'<span>{esc(t["tracker_view_receipt"])}</span></button>'
+                for p in photos
+            ) + "</div>"
+
+        summary_line = t["tracker_log_summary"].format(
+            out=fmt_money(lg["took_out"]),
+            back=fmt_money(lg["put_back"]),
+        )
+        log_cards.append(
+            f'<article class="tracker-log-card">'
+            f'<div class="tracker-log-top">'
+            f'<div><div class="tracker-log-date">{esc(fmt_date(lg["log_date"]))}</div>'
+            f'<div class="tracker-log-person"><strong>{esc(lg["person"])}</strong> — {esc(summary_line)}</div></div>'
+            f'<div class="tracker-log-right">'
+            f'<span class="{net_cls}">{esc(fmt_money(net_val, signed=True))}</span>'
+            f"</div></div>"
+            f'<div class="tracker-log-items"><strong>{esc(t["tracker_expenses_prefix"])}:</strong> {items_txt}</div>'
+            f"{thumbs_html}"
+            f"</article>"
+        )
+
+    logs_feed_html = (
+        f'<div class="ann-list">{"".join(log_cards)}</div>'
+        if log_cards
+        else f"<p>{esc(t['tracker_no_logs'])}</p>"
+    )
+
+    tracker_section = (
+        f'<details class="drawer-box tracker-collapse">'
+        f"<summary>{esc(t['tracker_heading'])}</summary>"
+        f'<div class="tracker-panel">'
+        f"{balance_card}"
+        f"{settings_drawer}"
+        f'<div class="tracker-box">'
+        f"<h3>{esc(t['tracker_members_heading'])}</h3>"
+        f"<p>{esc(t['tracker_members_hint'])}</p>"
+        f"{members_grid_html}"
+        f"{add_member_form}"
+        f"</div>"
+        f"{log_expense_drawer}"
+        f'<div class="tracker-box">'
+        f"<h3>{esc(t['tracker_logs_heading'])}</h3>"
+        f"{logs_feed_html}"
+        f"</div>"
+        f"</div>"
+        f"</details>"
+    )
+
+    lightbox_modal = (
+        f'<div id="receipt-modal" class="lightbox-backdrop hidden">'
+        f'<div class="lightbox-box">'
+        f'<div class="lightbox-top">'
+        f'<span id="receipt-modal-caption"></span>'
+        f'<button type="button" id="receipt-modal-close" class="btn-secondary btn-sm">{esc(t["close_modal"])}</button>'
+        f"</div>"
+        f'<img id="receipt-modal-img" src="" alt="Receipt">'
+        f"</div></div>"
+    )
+
+    if summary is not None:
+        tracker_section = tracker_section.replace(f"<summary>{esc(t['tracker_heading'])}</summary>", f"<summary>{esc(summary)}</summary>", 1)
+    return tracker_section, lightbox_modal
+
+
+# =========================================================
+# FLOORS (Etagen): Küchendienst calendar, floor budget, PIN
+# =========================================================
+FLOORS = (2, 3, 4, 5)
+KD_HUES = (210, 28, 150, 330, 265, 48, 188, 0, 100, 295, 232, 15, 170, 310, 75, 250)
+KD_AHEAD_MONTHS = 12
+WEEKDAYS = {"de": ("Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"), "en": ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")}
+MONTHS = {
+    "de": ("Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober", "November", "Dezember"),
+    "en": ("January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"),
+}
+
+
+def kd_norm(name):
+    """Room names are compared as text, ignoring upper/lower case and extra spaces ('503A ' == '503a')."""
+    return " ".join((name or "").split()).lower()
+
+
+def monday_of(d):
+    return d - timedelta(days=d.weekday())
+
+
+def kd_short(d, lang):
+    wd = WEEKDAYS[lang][d.weekday()]
+    return f"{wd} {d.day}.{d.month}." if lang == "de" else f"{wd} {d.day}/{d.month}"
+
+
+def kd_range(a, b, lang):
+    if lang == "de":
+        return f"{a.day}.{a.month}.–{b.day}.{b.month}."
+    return f"{a.day}/{a.month}–{b.day}/{b.month}"
+
+
+def ensure_floors():
+    """Create the four floors (and a hidden budget tracker for each) the first time."""
+    for f in FLOORS:
+        if not db.execute("SELECT 1 FROM floors WHERE id=?", (f,)).fetchone():
+            cur = db.execute(
+                "INSERT INTO mini_activities(activity_id, title, max_participants, image, contribution, starting_balance, created_at) "
+                "VALUES (0, ?, 0, ?, 0, 0, ?)", (f"Etage {f}", b"", int(time.time())))
+            db.execute("INSERT INTO floors(id, mini_id) VALUES (?,?)", (f, cur.lastrowid))
+
+
+def floor_row(f):
+    return db.execute("SELECT * FROM floors WHERE id=?", (f,)).fetchone()
+
+
+def floor_of_mini(mini_id):
+    row = db.execute("SELECT id FROM floors WHERE mini_id=?", (mini_id,)).fetchone()
+    return row["id"] if row else None
+
+
+def tracker_dest(mini_id):
+    """After a budget action, go back to where the tracker is shown (mini-activity or floor page)."""
+    f = floor_of_mini(mini_id)
+    return f"/etagen/{f}#kasse" if f else f"/mini/{mini_id}"
+
+
+def pin_digest(pin, salt):
+    return hashlib.sha256((salt + ":" + pin).encode()).hexdigest()
+
+
+def floor_pass(floor):
+    """Value of the 'this phone may open the floor' cookie; changes whenever the PIN changes."""
+    return hashlib.sha256(("floor-ok:" + (floor["pin"] or "")).encode()).hexdigest()[:24]
+
+
+# ---- plans ----
+def kd_plans(f):
+    out = []
+    for r in db.execute("SELECT * FROM kd_plans WHERE floor=? ORDER BY start", (f,)):
+        names = json.loads(r["names"])
+        if names:
+            out.append({"start": date.fromisoformat(r["start"]), "names": names, "first": r["first"]})
+    return out
+
+
+def kd_plan_at(plans, monday):
+    current = None
+    for p in plans:
+        if p["start"] <= monday:
+            current = p
+    return current
+
+
+def kd_week_room(plans, monday):
+    p = kd_plan_at(plans, monday)
+    if not p:
+        return None
+    weeks = (monday - p["start"]).days // 7
+    return p["names"][(p["first"] + weeks) % len(p["names"])]
+
+
+def kd_overrides(f, first_day=None, last_day=None):
+    sql, args = "SELECT * FROM kd_swaps WHERE floor=?", [f]
+    if first_day:
+        sql += " AND day >= ?"
+        args.append(first_day.isoformat())
+    if last_day:
+        sql += " AND day <= ?"
+        args.append(last_day.isoformat())
+    return {r["day"]: r for r in db.execute(sql, args)}
+
+
+def kd_room_on(plans, overrides, d):
+    o = overrides.get(d.isoformat())
+    return o["room"] if o else kd_week_room(plans, monday_of(d))
+
+
+def kd_default_first(plans, names, start):
+    """Who starts the new plan: the room after whoever had the week before (so the rotation just continues)."""
+    prev = kd_week_room(plans, start - timedelta(days=7))
+    if prev is None:
+        return 0
+    keys = [kd_norm(n) for n in names]
+    if kd_norm(prev) in keys:
+        return (keys.index(kd_norm(prev)) + 1) % len(names)
+    old = kd_plan_at(plans, start - timedelta(days=7))
+    if old:  # last week's room is no longer in the list: take the next one from the old order that still is
+        old_keys = [kd_norm(n) for n in old["names"]]
+        i = old_keys.index(kd_norm(prev))
+        for step in range(1, len(old_keys) + 1):
+            k = old_keys[(i + step) % len(old_keys)]
+            if k in keys:
+                return keys.index(k)
+    return 0
+
+
+def kd_check_swaps(f, plans, new_plan):
+    """Which one-off swaps on/after the new start date still fit the new plan (kept) and which do not (removed)."""
+    later = [p for p in plans if p["start"] < new_plan["start"]] + [new_plan]
+    keys = {kd_norm(n) for n in new_plan["names"]}
+    groups = {}
+    for r in db.execute("SELECT * FROM kd_swaps WHERE floor=? AND day >= ?", (f, new_plan["start"].isoformat())):
+        groups.setdefault(r["grp"], []).append(r)
+    kept, removed = [], []
+    for grp, rows in sorted(groups.items()):
+        fits = all(kd_norm(kd_week_room(later, monday_of(date.fromisoformat(r["day"])))) == kd_norm(r["orig"])
+                   and kd_norm(r["room"]) in keys for r in rows)
+        (kept if fits else removed).append((grp, rows[0]["label"]))
+    return kept, removed
+
+
+# ---- colours ----
+def kd_hues(f):
+    return {r["name"]: KD_HUES[r["color"] % len(KD_HUES)] for r in db.execute("SELECT name, color FROM kd_colors WHERE floor=?", (f,))}
+
+
+def kd_assign_colors(f, names):
+    """Give each room a colour the first time it appears; a room keeps its colour in every later plan."""
+    have = {r["name"]: r["color"] for r in db.execute("SELECT name, color FROM kd_colors WHERE floor=?", (f,))}
+    in_use = {have[kd_norm(n)] for n in names if kd_norm(n) in have}
+    for n in names:
+        k = kd_norm(n)
+        if k in have:
+            continue
+        free = [i for i in range(len(KD_HUES)) if i not in in_use]
+        c = free[0] if free else len(have) % len(KD_HUES)
+        db.execute("INSERT INTO kd_colors(floor, name, color) VALUES (?,?,?)", (f, k, c))
+        have[k] = c
+        in_use.add(c)
+
+
+def kd_hue(hues, name):
+    k = kd_norm(name)
+    if k in hues:
+        return hues[k]
+    return KD_HUES[int(hashlib.md5(k.encode()).hexdigest(), 16) % len(KD_HUES)]
+
+
+# ---- change history (undo) ----
+def kd_snapshot(f):
+    return json.dumps({
+        "plans": [dict(r) for r in db.execute("SELECT start, names, first, created_at FROM kd_plans WHERE floor=?", (f,))],
+        "swaps": [dict(r) for r in db.execute("SELECT grp, day, room, orig, label FROM kd_swaps WHERE floor=?", (f,))],
+    })
+
+
+def kd_log(f, summary):
+    """Remember how the floor's calendar looked before this change, so it can be undone."""
+    db.execute("INSERT INTO kd_log(floor, created_at, summary, snapshot) VALUES (?,?,?,?)",
+               (f, int(time.time()), summary[:300], kd_snapshot(f)))
+    db.execute("DELETE FROM kd_log WHERE floor=? AND id NOT IN (SELECT id FROM kd_log WHERE floor=? ORDER BY id DESC LIMIT 30)", (f, f))
+
+
+def kd_undo(f):
+    row = db.execute("SELECT * FROM kd_log WHERE floor=? ORDER BY id DESC LIMIT 1", (f,)).fetchone()
+    if not row:
+        return False
+    snap = json.loads(row["snapshot"])
+    db.execute("DELETE FROM kd_plans WHERE floor=?", (f,))
+    db.execute("DELETE FROM kd_swaps WHERE floor=?", (f,))
+    for p in snap["plans"]:
+        db.execute("INSERT INTO kd_plans(floor, start, names, first, created_at) VALUES (?,?,?,?,?)",
+                   (f, p["start"], p["names"], p["first"], p["created_at"]))
+    for s in snap["swaps"]:
+        db.execute("INSERT INTO kd_swaps(floor, grp, day, room, orig, label) VALUES (?,?,?,?,?,?)",
+                   (f, s["grp"], s["day"], s["room"], s["orig"], s["label"]))
+    db.execute("DELETE FROM kd_log WHERE id=?", (row["id"],))
+    return True
+
+
+# ---- what the pages show ----
+def kd_my_duty(plans, overrides, room, today):
+    """(first day, last day) of the next run of days for this room, starting today; within 12 months."""
+    if not room:
+        return None
+    key = kd_norm(room)
+    d, end = today, today + timedelta(days=370)
+    while d <= end:
+        if kd_norm(kd_room_on(plans, overrides, d) or "") == key:
+            start = d
+            while kd_norm(kd_room_on(plans, overrides, d + timedelta(days=1)) or "") == key and d < end:
+                d += timedelta(days=1)
+            return start, d
+        d += timedelta(days=1)
+    return None
+
+
+def kd_status(f, room, today):
+    """Short status for the floor page and the home card."""
+    plans = kd_plans(f)
+    overrides = kd_overrides(f, today - timedelta(days=7), today + timedelta(days=380))
+    now_room = kd_room_on(plans, overrides, today)
+    mine = kd_my_duty(plans, overrides, room, today) if room else None
+    return plans, overrides, now_room, mine
+
+
+def kd_cell(d, room, prev_room, hues, *, outside=False, today=None, mine_key="", first_visible=False, pick=False, lang="de"):
+    cls = ["kd-day"]
+    style = ""
+    tag = ""
+    if outside:
+        cls.append("out")
+    if room:
+        style = f' style="--h:{kd_hue(hues, room)}"'
+        if kd_norm(room) != kd_norm(prev_room or "") or first_visible:
+            tag = f'<span class="kd-tag">{esc(room)}</span>'
+        if mine_key and kd_norm(room) == mine_key:
+            cls.append("mine")
+    else:
+        cls.append("none")
+    if today and d == today:
+        cls.append("today")
+    num_txt = (f"{d.day}.{d.month}." if lang == "de" else f"{d.day}/{d.month}") if (pick and (d.day == 1 or first_visible)) else str(d.day)
+    num = f'<span class="kd-num">{num_txt}</span>'
+    if pick:
+        past = today and d < today
+        label_txt = f"{kd_short(d, lang)} {room or ''}".strip()
+        return (f'<label class="{" ".join(cls)}{" past" if past else ""}"{style}>'
+                f'<input type="checkbox" name="days" value="{d.isoformat()}"{" disabled" if (past or not room) else ""} '
+                f'aria-label="{esc(label_txt)}">{num}{tag}</label>')
+    return f'<div class="{" ".join(cls)}"{style}>{num}{tag}</div>'
+
+
+def kd_month_html(f, year, month, lang, my_room, today):
+    plans = kd_plans(f)
+    hues = kd_hues(f)
+    first = date(year, month, 1)
+    last = (date(year + (month == 12), month % 12 + 1, 1) - timedelta(days=1))
+    grid_start, grid_end = monday_of(first), monday_of(last) + timedelta(days=6)
+    overrides = kd_overrides(f, grid_start - timedelta(days=1), grid_end)
+    head = "".join(f"<span>{w}</span>" for w in WEEKDAYS[lang])
+    cells, prev = "", kd_room_on(plans, overrides, grid_start - timedelta(days=1))
+    d = grid_start
+    mine_key = kd_norm(my_room) if my_room else ""
+    seen = []
+    while d <= grid_end:
+        room = kd_room_on(plans, overrides, d)
+        if d.month == month:
+            kd_seen(seen, room)
+        cells += kd_cell(d, room, prev, hues, outside=d.month != month, today=today, mine_key=mine_key,
+                         first_visible=(d == first), lang=lang)
+        prev = room
+        d += timedelta(days=1)
+    return f'<div class="kd-cal"><div class="kd-head">{head}</div><div class="kd-grid">{cells}</div></div>' + kd_legend_html(f, seen)
+
+
+def kd_pick_html(f, lang, today, weeks):
+    """Selectable days (this week + the next weeks), for one-off swaps. Spans months without paging."""
+    plans = kd_plans(f)
+    hues = kd_hues(f)
+    start = monday_of(today)
+    end = start + timedelta(days=7 * weeks - 1)
+    overrides = kd_overrides(f, start - timedelta(days=1), end)
+    head = "".join(f"<span>{w}</span>" for w in WEEKDAYS[lang])
+    rows, prev = "", kd_room_on(plans, overrides, start - timedelta(days=1))
+    seen = []
+    for w in range(weeks):
+        monday = start + timedelta(days=7 * w)
+        row = ""
+        for i in range(7):
+            d = monday + timedelta(days=i)
+            room = kd_room_on(plans, overrides, d)
+            if d >= today:
+                kd_seen(seen, room)
+            row += kd_cell(d, room, prev, hues, today=today, first_visible=(w == 0 and i == 0), pick=True, lang=lang)
+            prev = room
+        rows += row
+    return f'<div class="kd-cal kd-pick"><div class="kd-head">{head}</div><div class="kd-grid">{rows}</div></div>' + kd_legend_html(f, seen)
+
+
+def kd_legend_html(f, rooms):
+    """Colour key for the rooms that appear in the days shown (in their order of appearance)."""
+    if not rooms:
+        return ""
+    hues = kd_hues(f)
+    return '<div class="kd-legend">' + "".join(
+        f'<span style="--h:{kd_hue(hues, n)}"><i></i>{esc(n)}</span>' for n in rooms) + "</div>"
+
+
+def kd_seen(seen, room):
+    if room and all(kd_norm(room) != kd_norm(x) for x in seen):
+        seen.append(room)
+
+
+def kd_home_card(t, lang, cookie_value, today):
+    """Home page card for phones that chose 'my floor': who has kitchen duty this week."""
+    try:
+        f_str, room = cookie_value.split(":", 1)
+        f = int(f_str)
+    except (ValueError, AttributeError):
+        return ""
+    if f not in FLOORS:
+        return ""
+    room = unquote(room)
+    plans, overrides, now_room, mine = kd_status(f, room, today)
+    if not plans:
+        return ""
+    big = t["kd_home_now"].format(room=now_room) if now_room else t["kd_none_now"]
+    extra = ""
+    attention = ""
+    if mine and mine[0] <= today:
+        extra = f'<p class="live-big">{esc(t["kd_you_now"])}</p>'
+        attention = " attention"
+    elif mine and mine[0] <= today + timedelta(days=7):
+        extra = f'<p class="live-text">{esc(t["kd_you_soon"].format(when=kd_short(mine[0], lang)))}</p>'
+    return (f'<a class="live-card live-kd{attention}" href="/etagen/{f}"><h3>{esc(t["kd_home_title"].format(floor=f))}</h3>'
+            f'<p class="live-big">{esc(big)}</p>{extra}</a>')
+
+
+FLOOR_TEXT = {
+    "en": {
+        "floors_nav": "Floors",
+        "floors_title": "Floors",
+        "floors_intro": "Kitchen duty rota and floor budget for each floor.",
+        "floor_name": "Floor {floor}",
+        "floor_card_desc": "Kitchen duty & floor budget",
+        "kd_home_title": "Kitchen duty · Floor {floor}",
+        "kd_home_now": "This week: {room}",
+        "kd_none_now": "No kitchen duty planned this week",
+        "kd_you_now": "It's your turn this week!",
+        "kd_you_soon": "Your turn from {when}",
+        "kd_heading": "Kitchen duty",
+        "kd_this_week": "This week",
+        "kd_your_turn": "Your turn",
+        "kd_no_plan": "No rota yet. Create one with “Edit rota”: enter the rooms in order and the first week.",
+        "kd_edit_plan": "Edit rota",
+        "kd_swap_once": "Swap once",
+        "kd_changes": "Changes",
+        "kd_no_changes": "No changes yet.",
+        "kd_undo": "Undo last change",
+        "kd_undo_confirm": "Undo the last change to the kitchen duty rota?",
+        "kd_today": "Today",
+        "kd_prev": "Previous month",
+        "kd_next": "Next month",
+        "kd_my_room": "My room",
+        "kd_pick_room": "– choose room –",
+        "kd_my_room_hint": "Is this your floor? Choose your room once: your days are highlighted and the home page shows your kitchen duty.",
+        "kd_my_room_set": "My room: {room}",
+        "kd_change": "change",
+        "kd_forget": "This is not my floor",
+        "kd_save": "Save",
+        "kd_info_heading": "What kitchen duty means",
+        "kd_info_empty": "No description yet.",
+        "kd_info_edit": "Edit text",
+        "kd_info_hint": "Tip: start lines with '- ' for bullet points.",
+        "kd_budget": "Floor budget",
+        "kd_settings": "Floor settings",
+        "kd_pin_label": "PIN for this floor (4 digits, leave empty for no PIN)",
+        "kd_pin_save": "Save PIN",
+        "kd_pin_on": "This floor is protected with a PIN.",
+        "kd_pin_off": "This floor has no PIN.",
+        "kd_pin_title": "Floor {floor} is protected",
+        "kd_pin_prompt": "Enter the floor PIN. This phone remembers it.",
+        "kd_pin_open": "Open",
+        "kd_pin_wrong": "Wrong PIN. Please try again.",
+        "kd_locked": "PIN",
+        "kd_delete_plan": "Delete the whole rota",
+        "kd_delete_confirm": "Really delete the whole kitchen duty rota of this floor, including all swaps? (It can be undone under “Changes”.)",
+        "kd_back_floor": "← Back to floor {floor}",
+        "kd_back_floors": "← All floors",
+        "kd_plan_title": "Edit rota · Floor {floor}",
+        "kd_plan_intro": "Enter how many rooms take part, then the rooms in their order (usually room numbers, e.g. 503 or 506a). From the start week on, the rota repeats in this order.",
+        "kd_plan_count": "Number of rooms",
+        "kd_plan_names": "Rooms in order",
+        "kd_plan_room": "Room {n}",
+        "kd_plan_start": "From which week on?",
+        "kd_this_week_sfx": "this week",
+        "kd_next_week_sfx": "next week",
+        "kd_plan_samecount": "Same number as now: the current order is filled in, change only what is different.",
+        "kd_plan_newcount": "New number: please enter all rooms again.",
+        "kd_preview_btn": "Preview",
+        "kd_preview_title": "Check the new rota",
+        "kd_preview_from": "From {when}:",
+        "kd_preview_first": "Has duty in the start week",
+        "kd_preview_first_hint": "Filled in automatically: the room after whoever had the week before. Only change it if you want to restart elsewhere.",
+        "kd_preview_update": "Update preview",
+        "kd_keep_swaps": "{n} one-off swap(s) still fit and stay:",
+        "kd_drop_swaps": "{n} one-off swap(s) no longer fit and will be removed (swap again if needed):",
+        "kd_save_plan": "Save rota",
+        "kd_back_edit": "Back",
+        "kd_swap_title": "Swap once · Floor {floor}",
+        "kd_swap_intro": "Tap the days to swap. For a swap, choose days of both rooms (e.g. your Monday and Ana's Monday). The colours change only for these days.",
+        "kd_swap_btn": "Swap these days",
+        "kd_cover_label": "Or: these days are taken over by",
+        "kd_cover_btn": "Take over",
+        "kd_more_weeks": "Show more weeks",
+        "kd_swap_need_two": "For a swap, choose days of exactly two different rooms.",
+        "kd_cover_same": "Choose days that do not already belong to that room.",
+        "kd_log_plan": "New rota from {when}: {chain}",
+        "kd_log_delete": "Rota deleted",
+        "kd_log_swap": "Swap: {a} ↔ {b}",
+        "kd_log_cover": "{room} takes over {days}",
+        "kd_log_removed": "({n} swap(s) removed)",
+    },
+    "de": {
+        "floors_nav": "Etagen",
+        "floors_title": "Etagen",
+        "floors_intro": "Küchendienst-Plan und Etagenkasse für jede Etage.",
+        "floor_name": "Etage {floor}",
+        "floor_card_desc": "Küchendienst & Etagenkasse",
+        "kd_home_title": "Küchendienst · Etage {floor}",
+        "kd_home_now": "Diese Woche: {room}",
+        "kd_none_now": "Diese Woche kein Küchendienst geplant",
+        "kd_you_now": "Du bist diese Woche dran!",
+        "kd_you_soon": "Du bist dran ab {when}",
+        "kd_heading": "Küchendienst",
+        "kd_this_week": "Diese Woche",
+        "kd_your_turn": "Du bist dran",
+        "kd_no_plan": "Noch kein Plan. Lege ihn unter „Plan bearbeiten“ an: Zimmer in der richtigen Reihenfolge und die erste Woche eintragen.",
+        "kd_edit_plan": "Plan bearbeiten",
+        "kd_swap_once": "Einmal tauschen",
+        "kd_changes": "Änderungen",
+        "kd_no_changes": "Noch keine Änderungen.",
+        "kd_undo": "Letzte Änderung rückgängig",
+        "kd_undo_confirm": "Die letzte Änderung am Küchendienst-Plan rückgängig machen?",
+        "kd_today": "Heute",
+        "kd_prev": "Voriger Monat",
+        "kd_next": "Nächster Monat",
+        "kd_my_room": "Mein Zimmer",
+        "kd_pick_room": "– Zimmer wählen –",
+        "kd_my_room_hint": "Ist das deine Etage? Wähle einmal dein Zimmer: Deine Tage werden hervorgehoben und die Startseite zeigt deinen Küchendienst.",
+        "kd_my_room_set": "Mein Zimmer: {room}",
+        "kd_change": "ändern",
+        "kd_forget": "Das ist nicht meine Etage",
+        "kd_save": "Speichern",
+        "kd_info_heading": "Was zum Küchendienst gehört",
+        "kd_info_empty": "Noch keine Beschreibung.",
+        "kd_info_edit": "Text bearbeiten",
+        "kd_info_hint": "Tipp: Zeilen mit '- ' beginnen für Aufzählungspunkte.",
+        "kd_budget": "Etagenkasse",
+        "kd_settings": "Einstellungen der Etage",
+        "kd_pin_label": "PIN für diese Etage (4 Ziffern, leer lassen für keinen PIN)",
+        "kd_pin_save": "PIN speichern",
+        "kd_pin_on": "Diese Etage ist mit einem PIN geschützt.",
+        "kd_pin_off": "Diese Etage hat keinen PIN.",
+        "kd_pin_title": "Etage {floor} ist geschützt",
+        "kd_pin_prompt": "Gib den PIN der Etage ein. Dieses Handy merkt ihn sich.",
+        "kd_pin_open": "Öffnen",
+        "kd_pin_wrong": "Falscher PIN. Bitte noch einmal versuchen.",
+        "kd_locked": "PIN",
+        "kd_delete_plan": "Ganzen Plan löschen",
+        "kd_delete_confirm": "Den ganzen Küchendienst-Plan dieser Etage samt aller Tausche wirklich löschen? (Kann unter „Änderungen“ rückgängig gemacht werden.)",
+        "kd_back_floor": "← Zurück zu Etage {floor}",
+        "kd_back_floors": "← Alle Etagen",
+        "kd_plan_title": "Plan bearbeiten · Etage {floor}",
+        "kd_plan_intro": "Gib ein, wie viele Zimmer mitmachen, und dann die Zimmer in ihrer Reihenfolge (meist Zimmernummern, z. B. 503 oder 506a). Ab der Startwoche wiederholt sich der Plan in dieser Reihenfolge.",
+        "kd_plan_count": "Anzahl der Zimmer",
+        "kd_plan_names": "Zimmer in Reihenfolge",
+        "kd_plan_room": "Zimmer {n}",
+        "kd_plan_start": "Ab welcher Woche?",
+        "kd_this_week_sfx": "diese Woche",
+        "kd_next_week_sfx": "nächste Woche",
+        "kd_plan_samecount": "Gleiche Anzahl wie bisher: Die aktuelle Reihenfolge ist eingetragen, ändere nur, was anders ist.",
+        "kd_plan_newcount": "Neue Anzahl: Bitte alle Zimmer neu eintragen.",
+        "kd_preview_btn": "Vorschau",
+        "kd_preview_title": "Neuen Plan prüfen",
+        "kd_preview_from": "Ab {when}:",
+        "kd_preview_first": "In der Startwoche dran",
+        "kd_preview_first_hint": "Automatisch ausgefüllt: das Zimmer nach dem, das in der Woche davor dran war. Nur ändern, wenn der Plan woanders neu beginnen soll.",
+        "kd_preview_update": "Vorschau aktualisieren",
+        "kd_keep_swaps": "{n} Einzeltausch(e) passen weiterhin und bleiben:",
+        "kd_drop_swaps": "{n} Einzeltausch(e) passen nicht mehr und werden entfernt (bei Bedarf neu tauschen):",
+        "kd_save_plan": "Plan speichern",
+        "kd_back_edit": "Zurück",
+        "kd_swap_title": "Einmal tauschen · Etage {floor}",
+        "kd_swap_intro": "Tippe die Tage an, die getauscht werden. Für einen Tausch wähle Tage von beiden Zimmern (z. B. deinen Montag und Anas Montag). Die Farben ändern sich nur an diesen Tagen.",
+        "kd_swap_btn": "Diese Tage tauschen",
+        "kd_cover_label": "Oder: Diese Tage übernimmt",
+        "kd_cover_btn": "Übernehmen",
+        "kd_more_weeks": "Mehr Wochen anzeigen",
+        "kd_swap_need_two": "Für einen Tausch wähle Tage von genau zwei verschiedenen Zimmern.",
+        "kd_cover_same": "Wähle Tage, die nicht schon zu diesem Zimmer gehören.",
+        "kd_log_plan": "Neuer Plan ab {when}: {chain}",
+        "kd_log_delete": "Plan gelöscht",
+        "kd_log_swap": "Tausch: {a} ↔ {b}",
+        "kd_log_cover": "{room} übernimmt {days}",
+        "kd_log_removed": "({n} Tausch(e) entfernt)",
+    },
+}
+for _lang in ("en", "de"):
+    TEXT[_lang].update(FLOOR_TEXT[_lang])
+
+with db:
+    ensure_floors()
 
 
 class Portal(BaseHTTPRequestHandler):
@@ -2096,6 +2871,54 @@ class Portal(BaseHTTPRequestHandler):
             pass
         return jar
 
+    def my_floor(self):
+        """(floor, room) this phone chose under 'Mein Zimmer', or (None, '')."""
+        jar = self._cookies()
+        try:
+            f_str, room = jar["myfloor"].value.split(":", 1)
+            f = int(f_str)
+            return (f, unquote(room)) if f in FLOORS and room else (None, "")
+        except (KeyError, ValueError):
+            return None, ""
+
+    def floor_allowed(self, floor, can_manage):
+        """Coordinators/admins always; others when the floor has no PIN or this phone entered it."""
+        if can_manage or not floor["pin"]:
+            return True
+        jar = self._cookies()
+        key = "fl%d" % floor["id"]
+        return key in jar and hmac.compare_digest(jar[key].value, floor_pass(floor))
+
+    def floor_preview_page(self, t, lang, f, plan, kept, removed, is_admin):
+        names, first, start = plan["names"], plan["first"], plan["start"]
+        hues = kd_hues(f)
+        chain = " → ".join(f'<span class="kd-chip" style="--h:{kd_hue(hues, names[(first + i) % len(names)])}">'
+                           f'{esc(names[(first + i) % len(names)])}</span>' for i in range(len(names)))
+        hidden = f'<input type="hidden" name="floor" value="{f}"><input type="hidden" name="start" value="{start.isoformat()}">'
+        hidden += "".join(f'<input type="hidden" name="names" value="{esc(n)}">' for n in names)
+        opts = "".join(f'<option value="{i}"{" selected" if i == first else ""}>{esc(n)}</option>' for i, n in enumerate(names))
+        swaps = ""
+        if kept:
+            swaps += f'<p class="kd-keep">{esc(t["kd_keep_swaps"].format(n=len(kept)))}</p><ul class="kd-swaplist">' + \
+                "".join(f"<li>{esc(lbl)}</li>" for _, lbl in kept) + "</ul>"
+        if removed:
+            swaps += f'<p class="kd-drop">{esc(t["kd_drop_swaps"].format(n=len(removed)))}</p><ul class="kd-swaplist">' + \
+                "".join(f"<li>{esc(lbl)}</li>" for _, lbl in removed) + "</ul>"
+        body = (f'<section class="kd-section"><p class="kd-preview-from">{esc(t["kd_preview_from"].format(when=kd_short(start, lang) + str(start.year)))}</p>'
+                f'<div class="kd-chain">{chain}</div>'
+                + form("floor-plan", hidden
+                       + f'<label>{esc(t["kd_preview_first"])}<select name="first" class="kd-first">{opts}</select>'
+                       f'<small class="edit-hint">{esc(t["kd_preview_first_hint"])}</small></label>{swaps}'
+                       f'<div class="kd-swap-actions"><button type="submit" name="action" value="save">{esc(t["kd_save_plan"])}</button>'
+                       f'<button type="submit" name="action" value="preview" class="btn-secondary kd-refresh">{esc(t["kd_preview_update"])}</button>'
+                       f'<button type="button" class="btn-secondary js-back">{esc(t["kd_back_edit"])}</button></div>')
+                + "</section>" + asset_script("floors.js"))
+        nav = form("logout", button(
+            '<svg class="logout-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M9 4H5v16h4 M16 8l4 4-4 4 M20 12H9"/></svg>'
+            f'<span class="logout-label">{t["logout"]}</span>'))
+        return page(t["kd_preview_title"], body, nav, lang=lang, current_path=f"/etagen/{f}/plan", compact_title=True,
+                    level=self.access_level(), topnav=site_nav(t, "floors", is_admin), tabbar=tab_bar(t, "floors", is_admin))
+
     def voter_id(self):
         """Anonymous id of this phone/browser for poll votes (a random cookie, no name)."""
         jar = self._cookies()
@@ -2130,9 +2953,11 @@ class Portal(BaseHTTPRequestHandler):
             return "dienstleiter"
         return "admin"
 
-    def redirect(self, path="/", cookie=None, lang_cookie=None, max_age=None, voter_cookie=None):
+    def redirect(self, path="/", cookie=None, lang_cookie=None, max_age=None, voter_cookie=None, extra_cookies=()):
         self.send_response(303)
         secure = "; Secure" if SECURE_COOKIES else ""
+        for c in extra_cookies or ():
+            self.send_header("Set-Cookie", c + secure)
         if voter_cookie:
             self.send_header("Set-Cookie", "voter=" + voter_cookie + "; HttpOnly; SameSite=Strict; Path=/; Max-Age=34560000" + secure)
         if cookie is not None:
@@ -2278,6 +3103,7 @@ class Portal(BaseHTTPRequestHandler):
                 (t["laundry"], t["card_laundry_desc"], "wasch", "laundry", 5),
                 (t["rules_card_title"], t["card_rules_desc"], "regeln", "rules", 6),
                 (t["activities_title"], t["card_activities_desc"], "aktivitaeten", "activities", 7),
+                (t["floors_title"], "", "etagen", "floors", 3),
             ]
             if can_manage_passwords:
                 cards.append((t["admin_settings"], t["card_admin_desc"], "admin", "admin", 4))
@@ -2285,7 +3111,8 @@ class Portal(BaseHTTPRequestHandler):
                 sync_machines()
             body = (
                 f'<h2 class="home-heading">{esc(t["home_right_now"])}</h2>'
-                + home_dashboard(t, lang, can_manage_guestroom)
+                + home_dashboard(t, lang, can_manage_guestroom,
+                                 self._cookies()["myfloor"].value if "myfloor" in self._cookies() else "")
                 + f'<h2 class="home-heading">{esc(t["home_all_sections"])}</h2>'
                 + '<div class="grid">' + "".join(
                     f'<a class="card card-theme-{theme}" href="/{url}">'
@@ -3202,232 +4029,220 @@ class Portal(BaseHTTPRequestHandler):
                 f"{add_note_drawer}"
             )
 
-            # 2. Integrated Budget & Expense Tracker
-            rate = float(mini["contribution"] or 0)
-            carry_over = float(mini["starting_balance"] or 0)
-            members = list(db.execute("SELECT * FROM mini_members WHERE mini_id=? ORDER BY id ASC", (mini_id,)))
-            logs = list(db.execute("SELECT * FROM mini_logs WHERE mini_id=? ORDER BY id DESC", (mini_id,)))
-
-            paid_members = [m for m in members if m["paid"]]
-            contributions_total = round(len(paid_members) * rate, 2)
-            total_took_out = round(sum(float(l["took_out"] or 0) for l in logs), 2)
-            total_put_back = round(sum(float(l["put_back"] or 0) for l in logs), 2)
-            net_spent = round(total_took_out - total_put_back, 2)
-            current_balance = round(carry_over + contributions_total - net_spent, 2)
-
-            rate_str = fmt_money(rate)
-            paid_sub = t["tracker_paid_count"].format(paid=len(paid_members), total=len(members), rate=rate_str)
-
-            balance_card = (
-                f'<div class="tracker-balance-card">'
-                f'<div class="tracker-bal-hero">'
-                f'<div class="tracker-bal-kicker">{esc(t["tracker_balance_title"])}</div>'
-                f'<div class="tracker-bal-amount">{esc(fmt_money(current_balance))}</div>'
-                f'</div>'
-                f'<div class="tracker-bal-grid">'
-                f'<div><div class="tracker-stat-lbl">{esc(t["tracker_contrib_lbl"])}</div>'
-                f'<div class="tracker-stat-val">{esc(fmt_money(contributions_total))}</div>'
-                f'<div class="tracker-stat-sub">{esc(paid_sub)}</div></div>'
-                f'<div><div class="tracker-stat-lbl">{esc(t["tracker_net_spent_lbl"])}</div>'
-                f'<div class="tracker-stat-val">{esc(fmt_money(net_spent))}</div>'
-                f'<div class="tracker-stat-sub">{esc(t["tracker_net_sub"])}</div></div>'
-                f'<div><div class="tracker-stat-lbl">{esc(t["tracker_carry_lbl"])}</div>'
-                f'<div class="tracker-stat-val">{esc(fmt_money(carry_over))}</div>'
-                f'<div class="tracker-stat-sub">{esc(t["tracker_carry_sub"])}</div></div>'
-                f"</div></div>"
-            )
-
-            rate_input_val = f"{rate:.2f}".replace(".", ",")
-            carry_input_val = f"{carry_over:.2f}".replace(".", ",")
-            settings_drawer = (
-                f'<details class="drawer-box">'
-                f"<summary>{esc(t['tracker_settings_drawer'])}</summary>"
-                f'<div class="drawer-body">'
-                + form(
-                    "mini-budget-settings",
-                    f'<input type="hidden" name="mini_id" value="{mini_id}">'
-                    f'<div class="date-pair">'
-                    f'<label>{esc(t["tracker_rate_label"])}<input type="text" inputmode="decimal" name="contribution" value="{esc(rate_input_val)}" required></label>'
-                    f'<label>{esc(t["tracker_start_label"])}<input type="text" inputmode="decimal" name="starting_balance" value="{esc(carry_input_val)}" required></label>'
-                    f"</div>"
-                    + button(t["tracker_save_settings"], "btn-sm"),
-                )
-                + "</div></details>"
-            )
-
-            member_cards = []
-            for mem in members:
-                is_paid = bool(mem["paid"])
-                m_cls = "tracker-member-btn paid" if is_paid else "tracker-member-btn"
-                date_txt = (
-                    f"✓ {fmt_date(mem['paid_date'])}" if (is_paid and mem["paid_date"])
-                    else (t["tracker_paid_badge"] if is_paid else t["tracker_unpaid_badge"].format(rate=rate_str))
-                )
-                member_cards.append(
-                    f'<div class="tracker-member-item">'
-                    + form(
-                        "mini-member-toggle",
-                        f'<input type="hidden" name="id" value="{mem["id"]}">'
-                        f'<input type="hidden" name="mini_id" value="{mini_id}">'
-                        f'<button type="submit" class="{m_cls}">'
-                        f'<div class="tracker-mem-name">{esc(mem["name"])}</div>'
-                        f'<div class="tracker-mem-date">{esc(date_txt)}</div>'
-                        f"</button>",
-                        extra='class="tracker-toggle-form"',
-                    )
-                    + form(
-                        "mini-member-remove",
-                        f'<input type="hidden" name="id" value="{mem["id"]}">'
-                        f'<input type="hidden" name="mini_id" value="{mini_id}">'
-                        f'<button type="submit" class="tracker-mem-del" title="{esc(t["remove"])}">✕</button>',
-                        extra='class="tracker-del-form"',
-                    )
-                    + "</div>"
-                )
-
-            members_grid_html = (
-                f'<div class="tracker-members-grid">{"".join(member_cards)}</div>'
-                if member_cards
-                else ""
-            )
-
-            add_member_form = form(
-                "mini-member-add",
-                f'<input type="hidden" name="mini_id" value="{mini_id}">'
-                f'<div class="tracker-add-row">'
-                f'<input type="text" name="name" maxlength="60" placeholder="{esc(t["tracker_add_member_ph"])}" required>'
-                f'<button type="submit">{esc(t["tracker_add_member_btn"])}</button>'
-                f"</div>",
-            )
-
-            today_ddmmyyyy = date.today().strftime("%d/%m/%Y")
-            datalist_opts = "".join(f'<option value="{esc(mem["name"])}"></option>' for mem in members)
-
-            log_expense_drawer = (
-                f'<details class="drawer-box">'
-                f"<summary>{esc(t['tracker_log_drawer'])}</summary>"
-                f'<div class="drawer-body">'
-                + form(
-                    "mini-log-add",
-                    f'<input type="hidden" name="mini_id" value="{mini_id}">'
-                    f'<input type="hidden" name="items_json" id="tracker-items-json" value="[]">'
-                    f'<input type="hidden" name="receipts_json" id="tracker-receipts-json" value="[]">'
-                    f'<div class="date-pair">'
-                    f'<label>{esc(t["tracker_log_date"])}<input type="text" name="log_date" value="{today_ddmmyyyy}" maxlength="20" required></label>'
-                    f'<label>{esc(t["tracker_log_person"])}<input type="text" name="person" list="mini-member-list" maxlength="80" placeholder="{esc(t["tracker_log_person_ph"])}" required></label>'
-                    f"</div>"
-                    f'<datalist id="mini-member-list">{datalist_opts}</datalist>'
-                    f'<div class="date-pair">'
-                    f'<label>{esc(t["tracker_took_out"])}<input type="text" inputmode="decimal" name="took_out" id="tracker-took-out" placeholder="10,00"></label>'
-                    f'<label>{esc(t["tracker_put_back"])}<input type="text" inputmode="decimal" name="put_back" id="tracker-put-back" placeholder="2,50"></label>'
-                    f"</div>"
-                    f'<div id="tracker-formula-preview" class="tracker-formula-bar" '
-                    f'data-change-lbl="{esc(t["tracker_fund_change"])}" data-items-lbl="{esc(t["tracker_items_total"])}">'
-                    f'<span>{esc(t["tracker_fund_change"])}: <strong>0,00 €</strong></span>'
-                    f'<span> | </span>'
-                    f'<span>{esc(t["tracker_items_total"])}: <strong>0,00 €</strong></span>'
-                    f"</div>"
-                    f'<div class="tracker-items-block">'
-                    f'<div class="tracker-items-head">'
-                    f'<span class="field-title">{esc(t["tracker_items_heading"])}</span>'
-                    f'<button type="button" id="tracker-add-item-btn" class="btn-secondary btn-sm">{esc(t["tracker_add_item_btn"])}</button>'
-                    f"</div>"
-                    f'<div id="tracker-item-rows" data-placeholder="{esc(t["tracker_item_ph"])}"></div>'
-                    f"</div>"
-                    f'<label>{esc(t["tracker_receipts_label"])}'
-                    f'<input type="file" id="tracker-receipt-input" accept="image/jpeg,image/png,image/webp" multiple></label>'
-                    f'<div id="tracker-receipt-previews" class="tracker-thumb-row"></div>'
-                    + f'<button type="submit" id="tracker-log-submit">{esc(t["tracker_save_log_btn"])}</button>',
-                    extra='id="tracker-log-form"',
-                )
-                + "</div></details>"
-            )
-
-            log_cards = []
-            for lg in logs:
-                net_val = round(float(lg["put_back"] or 0) - float(lg["took_out"] or 0), 2)
-                net_cls = "tracker-net-badge neg" if net_val < 0 else "tracker-net-badge pos"
-                try:
-                    parsed_items = json.loads(lg["items_json"] or "[]")
-                except ValueError:
-                    parsed_items = []
-                if parsed_items:
-                    items_txt = ", ".join(
-                        f"{esc(it.get('name') or 'Item')} ({esc(fmt_money(it.get('amount', 0)))})"
-                        for it in parsed_items
-                    )
-                else:
-                    items_txt = esc(t["tracker_no_items_listed"])
-
-                photos = list(db.execute("SELECT id FROM mini_log_photos WHERE log_id=? ORDER BY id ASC", (lg["id"],)))
-                thumbs_html = ""
-                if photos:
-                    cap_prefix = f"{lg['log_date']} · {lg['person']}"
-                    thumbs_html = '<div class="tracker-thumb-row">' + "".join(
-                        f'<button type="button" class="tracker-thumb-btn js-lightbox-trigger" '
-                        f'data-src="/receipt-foto/{p["id"]}" data-caption="{esc(cap_prefix)}">'
-                        f'<img src="/receipt-foto/{p["id"]}" alt="Receipt">'
-                        f'<span>{esc(t["tracker_view_receipt"])}</span></button>'
-                        for p in photos
-                    ) + "</div>"
-
-                summary_line = t["tracker_log_summary"].format(
-                    out=fmt_money(lg["took_out"]),
-                    back=fmt_money(lg["put_back"]),
-                )
-                log_cards.append(
-                    f'<article class="tracker-log-card">'
-                    f'<div class="tracker-log-top">'
-                    f'<div><div class="tracker-log-date">{esc(fmt_date(lg["log_date"]))}</div>'
-                    f'<div class="tracker-log-person"><strong>{esc(lg["person"])}</strong> — {esc(summary_line)}</div></div>'
-                    f'<div class="tracker-log-right">'
-                    f'<span class="{net_cls}">{esc(fmt_money(net_val, signed=True))}</span>'
-                    f"</div></div>"
-                    f'<div class="tracker-log-items"><strong>{esc(t["tracker_expenses_prefix"])}:</strong> {items_txt}</div>'
-                    f"{thumbs_html}"
-                    f"</article>"
-                )
-
-            logs_feed_html = (
-                f'<div class="ann-list">{"".join(log_cards)}</div>'
-                if log_cards
-                else f"<p>{esc(t['tracker_no_logs'])}</p>"
-            )
-
-            tracker_section = (
-                f'<details class="drawer-box tracker-collapse">'
-                f"<summary>{esc(t['tracker_heading'])}</summary>"
-                f'<div class="tracker-panel">'
-                f"{balance_card}"
-                f"{settings_drawer}"
-                f'<div class="tracker-box">'
-                f"<h3>{esc(t['tracker_members_heading'])}</h3>"
-                f"<p>{esc(t['tracker_members_hint'])}</p>"
-                f"{members_grid_html}"
-                f"{add_member_form}"
-                f"</div>"
-                f"{log_expense_drawer}"
-                f'<div class="tracker-box">'
-                f"<h3>{esc(t['tracker_logs_heading'])}</h3>"
-                f"{logs_feed_html}"
-                f"</div>"
-                f"</div>"
-                f"</details>"
-            )
-
-            lightbox_modal = (
-                f'<div id="receipt-modal" class="lightbox-backdrop hidden">'
-                f'<div class="lightbox-box">'
-                f'<div class="lightbox-top">'
-                f'<span id="receipt-modal-caption"></span>'
-                f'<button type="button" id="receipt-modal-close" class="btn-secondary btn-sm">{esc(t["close_modal"])}</button>'
-                f"</div>"
-                f'<img id="receipt-modal-img" src="" alt="Receipt">'
-                f"</div></div>"
-            )
+            tracker_section, lightbox_modal = tracker_html(mini, mini_id, t)
 
             mini_js = asset_script("photo.js")
             body = f"{top_bar}{mini_header}{notes_section}{tracker_section}{lightbox_modal}{mini_js}"
+
+        elif path == "/etagen" or (path.startswith("/etagen/") and path.split("/")[2].isdigit()):
+            parts = path.split("/")
+            today = date.today()
+            my_f, my_room = self.my_floor()
+            if path == "/etagen":
+                title = t["floors_title"]
+                tiles = ""
+                for f in FLOORS:
+                    fr = floor_row(f)
+                    locked = bool(fr["pin"]) and not self.floor_allowed(fr, can_manage_general)
+                    if locked:
+                        status = f'<p class="kd-tile-status">🔒 {esc(t["kd_locked"])}</p>'
+                    else:
+                        plans, overrides, now_room, _ = kd_status(f, None, today)
+                        status = (f'<p class="kd-tile-status">{esc(t["kd_home_now"].format(room=now_room))}</p>' if now_room
+                                  else f'<p class="kd-tile-status muted">{esc(t["kd_none_now"])}</p>')
+                    mine = f'<span class="kd-tile-mine">{esc(t["kd_my_room_set"].format(room=my_room))}</span>' if my_f == f else ""
+                    tiles += (f'<a class="kd-tile{" is-mine" if my_f == f else ""}" href="/etagen/{f}">'
+                              f'<span class="kd-tile-num">{f}</span><span class="kd-tile-text"><strong>{esc(t["floor_name"].format(floor=f))}</strong>'
+                              f'{status}{mine}</span>{CHEVRON}</a>')
+                body = f'<p class="editable-msg">{esc(t["floors_intro"])}</p><div class="kd-tiles">{tiles}</div>'
+            else:
+                f = int(parts[2])
+                if f not in FLOORS or len(parts) > 4 or (len(parts) == 4 and parts[3] not in ("plan", "tausch")):
+                    return self.reply(t["page_unavailable"], 404)
+                fr = floor_row(f)
+                title = t["floor_name"].format(floor=f)
+                qs = parse_qs(parsed.query)
+                if not self.floor_allowed(fr, can_manage_general):
+                    wrong = f'<p class="msg-banner">{esc(t["kd_pin_wrong"])}</p>' if qs.get("pin") == ["wrong"] else ""
+                    body = (f'<p><a href="/etagen">{esc(t["kd_back_floors"])}</a></p>' + panel(
+                        esc(t["kd_pin_title"].format(floor=f)),
+                        wrong + f'<p>{esc(t["kd_pin_prompt"])}</p>' + form(
+                            "floor-unlock",
+                            f'<input type="hidden" name="floor" value="{f}">'
+                            f'<input name="pin" inputmode="numeric" pattern="[0-9]{{4}}" maxlength="4" autocomplete="off" required '
+                            f'aria-label="PIN" class="kd-pin-input">' + button(t["kd_pin_open"])), "kd-pin-panel"))
+                elif len(parts) == 3:
+                    plans, overrides, now_room, mine = kd_status(f, my_room if my_f == f else None, today)
+                    # month shown
+                    try:
+                        y, m = (int(x) for x in qs.get("m", [""])[0].split("-"))
+                        date(y, m, 1)
+                    except ValueError:
+                        y, m = today.year, today.month
+                    lo = min([today.replace(day=1)] + [p["start"].replace(day=1) for p in plans])
+                    hi_m = today.month - 1 + KD_AHEAD_MONTHS
+                    hi = date(today.year + hi_m // 12, hi_m % 12 + 1, 1)
+                    shown = min(max(date(y, m, 1), lo), hi)
+                    prev_m = (shown - timedelta(days=1)).replace(day=1)
+                    next_m = (shown + timedelta(days=32)).replace(day=1)
+                    nav_prev = (f'<a class="kd-nav" href="/etagen/{f}?m={prev_m:%Y-%m}#kalender" aria-label="{esc(t["kd_prev"])}">‹</a>'
+                                if prev_m >= lo else '<span class="kd-nav off">‹</span>')
+                    nav_next = (f'<a class="kd-nav" href="/etagen/{f}?m={next_m:%Y-%m}#kalender" aria-label="{esc(t["kd_next"])}">›</a>'
+                                if next_m <= hi else '<span class="kd-nav off">›</span>')
+                    today_link = (f'<a class="kd-today-link" href="/etagen/{f}#kalender">{esc(t["kd_today"])}</a>'
+                                  if (shown.year, shown.month) != (today.year, today.month) else "")
+                    my_here = my_room if my_f == f else ""
+
+                    # status
+                    status = ""
+                    if plans:
+                        hues = kd_hues(f)
+                        now_chip = (f'<span class="kd-chip" style="--h:{kd_hue(hues, now_room)}">{esc(now_room)}</span>' if now_room else "–")
+                        status = f'<div class="kd-status"><div><span class="kd-status-lbl">{esc(t["kd_this_week"])}</span>{now_chip}</div>'
+                        if mine:
+                            when = (t["kd_you_now"] if mine[0] <= today else kd_range(mine[0], mine[1], lang))
+                            status += (f'<div class="kd-status-mine"><span class="kd-status-lbl">{esc(t["kd_your_turn"])}</span>'
+                                       f'<strong>{esc(when)}</strong></div>')
+                        status += "</div>"
+
+                    # my room
+                    names_now = (kd_plan_at(plans, monday_of(today)) or (plans[-1] if plans else None) or {}).get("names", [])
+                    if my_here:
+                        me_html = (f'<details class="kd-me"><summary>{esc(t["kd_my_room_set"].format(room=my_here))} · '
+                                   f'<span class="kd-me-change">{esc(t["kd_change"])}</span></summary>')
+                    else:
+                        me_html = f'<details class="kd-me"{" open" if names_now else ""}><summary>{esc(t["kd_my_room"])}</summary>'
+                    if names_now:
+                        opts = (f'<option value="" disabled{"" if my_here else " selected"}>{esc(t["kd_pick_room"])}</option>'
+                                + "".join(f'<option value="{esc(n)}"{" selected" if kd_norm(n) == kd_norm(my_here) else ""}>{esc(n)}</option>'
+                                          for n in names_now))
+                        me_html += (f'<p class="kd-me-hint">{esc(t["kd_my_room_hint"])}</p>' + form(
+                            "floor-me", f'<input type="hidden" name="floor" value="{f}">'
+                            f'<div class="kd-me-row"><select name="room" required aria-label="{esc(t["kd_my_room"])}">{opts}</select>'
+                            + button(t["kd_save"], "btn-sm") + "</div>")
+                            + (form("floor-me", f'<input type="hidden" name="floor" value="{f}"><input type="hidden" name="room" value="">'
+                                    + button(t["kd_forget"], "btn-secondary btn-sm"), extra='class="kd-forget"') if my_f == f else ""))
+                    me_html += "</details>"
+
+                    cal = kd_month_html(f, shown.year, shown.month, lang, my_here, today)
+                    actions = (f'<div class="kd-actions"><a class="btn-secondary" href="/etagen/{f}/plan">{esc(t["kd_edit_plan"])}</a>'
+                               + (f'<a class="btn-secondary" href="/etagen/{f}/tausch">{esc(t["kd_swap_once"])}</a>' if plans else "")
+                               + "</div>")
+                    calendar = (f'<section class="kd-section" id="kalender"><h2>{esc(t["kd_heading"])}</h2>{status}'
+                                + ("" if plans else f'<p class="kd-empty">{esc(t["kd_no_plan"])}</p>')
+                                + f'<div class="kd-monthbar">{nav_prev}<strong>{MONTHS[lang][shown.month - 1]} {shown.year}</strong>{nav_next}{today_link}</div>'
+                                + cal + actions + "</section>")
+
+                    # change history
+                    logs = list(db.execute("SELECT * FROM kd_log WHERE floor=? ORDER BY id DESC LIMIT 15", (f,)))
+                    if logs:
+                        items = "".join(f'<li><small>{datetime.fromtimestamp(lg["created_at"]).strftime("%d.%m.%Y %H:%M")}</small>'
+                                        f'<span>{esc(lg["summary"])}</span></li>' for lg in logs)
+                        changes = (f'<ul class="kd-log">{items}</ul>' + form(
+                            "floor-undo", f'<input type="hidden" name="floor" value="{f}">' + button(t["kd_undo"], "btn-secondary btn-sm"),
+                            extra=f'onsubmit="return confirm({esc(json.dumps(t["kd_undo_confirm"]))})"'))
+                    else:
+                        changes = f'<p class="kd-empty">{esc(t["kd_no_changes"])}</p>'
+                    changes_html = (f'<details class="drawer-box"><summary>{esc(t["kd_changes"])} ({len(logs)})</summary>'
+                                    f'<div class="drawer-body">{changes}</div></details>')
+
+                    # duty description
+                    info = render_message_html(fr["info"]) or f'<p class="kd-empty">{esc(t["kd_info_empty"])}</p>'
+                    if can_manage_general:
+                        info += (f'<details class="inline-edit">{icon_control("edit", t["kd_info_edit"], tag="summary")}'
+                                 + form("floor-info", f'<input type="hidden" name="floor" value="{f}">'
+                                        f'<textarea name="info" rows="5" maxlength="2000">{esc(fr["info"])}</textarea>'
+                                        f'<small class="edit-hint">{esc(t["kd_info_hint"])}</small>' + button(t["kd_save"]),
+                                        extra='class="inline-edit-form"') + "</details>")
+                    info_html = f'<section class="kd-section kd-info"><h2>{esc(t["kd_info_heading"])}</h2><div class="editable-msg">{info}</div></section>'
+
+                    # floor budget (same tracker as in activities)
+                    mini = db.execute("SELECT * FROM mini_activities WHERE id=?", (fr["mini_id"],)).fetchone()
+                    tracker, lightbox = tracker_html(mini, fr["mini_id"], t, summary=t["kd_budget"])
+                    tracker = f'<div id="kasse">{tracker}</div>'
+
+                    settings = ""
+                    if can_manage_general:
+                        settings = (f'<details class="drawer-box"><summary>{esc(t["kd_settings"])}</summary><div class="drawer-body">'
+                                    f'<p>{esc(t["kd_pin_on"] if fr["pin"] else t["kd_pin_off"])}</p>'
+                                    + form("floor-pin", f'<input type="hidden" name="floor" value="{f}">'
+                                           f'<label>{esc(t["kd_pin_label"])}<input name="pin" inputmode="numeric" pattern="[0-9]{{4}}" '
+                                           f'maxlength="4" autocomplete="off" class="kd-pin-input"></label>' + button(t["kd_pin_save"], "btn-sm"))
+                                    + "</div></details>")
+
+                    body = (f'<div class="act-top-bar"><a href="/etagen">{esc(t["kd_back_floors"])}</a></div>'
+                            f'{me_html}{calendar}{changes_html}{info_html}{tracker}{settings}{lightbox}'
+                            + asset_script("photo.js"))
+                elif parts[3] == "plan":
+                    title = t["kd_plan_title"].format(floor=f)
+                    plans = kd_plans(f)
+                    current = (kd_plan_at(plans, monday_of(today) + timedelta(days=7)) or (plans[-1] if plans else None))
+                    cur_names = current["names"] if current else []
+                    try:
+                        count = max(1, min(40, int(qs.get("n", [""])[0])))
+                    except ValueError:
+                        count = len(cur_names) or 8
+                    same = count == len(cur_names)
+                    known = sorted({r["name"] for r in db.execute("SELECT name FROM kd_colors WHERE floor=?", (f,))})
+                    lines = "".join(
+                        f'<label class="kd-line"><span>{i + 1}.</span><input name="names" maxlength="30" required list="kd-known" '
+                        f'value="{esc(cur_names[i]) if same else ""}" aria-label="{esc(t["kd_plan_room"].format(n=i + 1))}"></label>'
+                        for i in range(count))
+                    hint = (t["kd_plan_samecount"] if same else t["kd_plan_newcount"]) if cur_names else ""
+                    next_mon = monday_of(today) + timedelta(days=7)
+                    mondays = [monday_of(today) + timedelta(days=7 * w) for w in range(-12, 53)]
+                    start_opts = ""
+                    for mo in mondays:
+                        sfx = (f' ({t["kd_this_week_sfx"]})' if mo == monday_of(today)
+                               else f' ({t["kd_next_week_sfx"]})' if mo == next_mon else "")
+                        day_txt = f"{mo.day}.{mo.month}.{mo.year}" if lang == "de" else f"{mo.day}/{mo.month}/{mo.year}"
+                        label = f'{WEEKDAYS[lang][0]} {day_txt}{sfx}'
+                        start_opts += f'<option value="{mo.isoformat()}"{" selected" if mo == next_mon else ""}>{esc(label)}</option>'
+                    body = (f'<p><a href="/etagen/{f}">{esc(t["kd_back_floor"].format(floor=f))}</a></p>'
+                            f'<p class="editable-msg">{esc(t["kd_plan_intro"])}</p>'
+                            f'<section class="kd-section">'
+                            f'<form method="get" action="/etagen/{f}/plan" class="kd-count-form" id="kd-count-form">'
+                            f'<label>{esc(t["kd_plan_count"])}<input type="number" name="n" min="1" max="40" value="{count}" '
+                            f'data-current="{len(cur_names)}" data-names="{esc(json.dumps(cur_names, ensure_ascii=False))}"></label>'
+                            f'<button type="submit" class="btn-secondary btn-sm kd-count-btn">OK</button></form>'
+                            + form("floor-plan",
+                                   f'<input type="hidden" name="floor" value="{f}"><input type="hidden" name="action" value="preview">'
+                                   f'<fieldset class="kd-lines-box"><legend class="field-title">{esc(t["kd_plan_names"])}</legend>'
+                                   f'<p class="kd-line-hint" id="kd-line-hint" data-same="{esc(t["kd_plan_samecount"])}" '
+                                   f'data-new="{esc(t["kd_plan_newcount"])}" data-room="{esc(t["kd_plan_room"])}">{esc(hint)}</p>'
+                                   f'<div class="kd-lines" id="kd-lines">{lines}</div></fieldset>'
+                                   f'<datalist id="kd-known">{"".join(f"<option value={chr(34)}{esc(k)}{chr(34)}></option>" for k in known)}</datalist>'
+                                   f'<label>{esc(t["kd_plan_start"])}<select name="start">{start_opts}</select></label>'
+                                   + button(t["kd_preview_btn"]))
+                            + "</section>"
+                            + (form("floor-plan-delete", f'<input type="hidden" name="floor" value="{f}">'
+                                    + button(t["kd_delete_plan"], "btn-sm"),
+                                    extra=f'class="kd-delete" onsubmit="return confirm({esc(json.dumps(t["kd_delete_confirm"]))})"')
+                               if plans else "")
+                            + asset_script("floors.js"))
+                else:  # one-off swap
+                    title = t["kd_swap_title"].format(floor=f)
+                    plans = kd_plans(f)
+                    if not plans:
+                        return self.redirect(f"/etagen/{f}")
+                    try:
+                        weeks = max(4, min(52, int(qs.get("w", ["10"])[0])))
+                    except ValueError:
+                        weeks = 10
+                    names_now = (kd_plan_at(plans, monday_of(today)) or plans[-1])["names"]
+                    opts = "".join(f'<option value="{esc(n)}">{esc(n)}</option>' for n in names_now)
+                    more = (f'<p><a href="/etagen/{f}/tausch?w={min(52, weeks + 10)}">{esc(t["kd_more_weeks"])}</a></p>'
+                            if weeks < 52 else "")
+                    body = (f'<p><a href="/etagen/{f}">{esc(t["kd_back_floor"].format(floor=f))}</a></p>'
+                            f'<p class="editable-msg">{esc(t["kd_swap_intro"])}</p>'
+                            + form("floor-swap",
+                                   f'<input type="hidden" name="floor" value="{f}">'
+                                   + kd_pick_html(f, lang, today, weeks)
+                                   + f'<div class="kd-swap-actions"><button type="submit" name="action" value="swap">{esc(t["kd_swap_btn"])}</button>'
+                                   f'<div class="kd-cover"><label>{esc(t["kd_cover_label"])}<select name="room">{opts}</select></label>'
+                                   f'<button type="submit" name="action" value="cover" class="btn-secondary">{esc(t["kd_cover_btn"])}</button></div></div>',
+                                   extra='class="kd-swap-form"')
+                            + more + asset_script("floors.js"))
 
         elif path == "/dienste":
             title = t["house_duties"]
@@ -3491,6 +4306,7 @@ class Portal(BaseHTTPRequestHandler):
             or (path.startswith("/gast/") and path[6:].isdigit())
             or (path.startswith("/aktivitaeten/") and path[14:].isdigit())
             or (path.startswith("/mini/") and path[6:].isdigit())
+            or path.startswith("/etagen/")
         )
         self.reply(page(title, body, nav, lang=lang, current_path=full_current_path, compact_title=is_detail,
                         level=level, topnav=links, tabbar=tabbar))
@@ -3553,6 +4369,7 @@ class Portal(BaseHTTPRequestHandler):
                 session_votes.pop(tok, None)
                 return self.redirect("/", "")
             new_voter = None
+            extra_cookies = []
             with db:
                 if path == "/book":
                     room_id = int(val("room_id"))
@@ -3830,7 +4647,7 @@ class Portal(BaseHTTPRequestHandler):
                         "UPDATE mini_activities SET contribution=?, starting_balance=? WHERE id=?",
                         (contrib, start_bal, m_id),
                     )
-                    dest = f"/mini/{m_id}"
+                    dest = tracker_dest(m_id)
                 elif path == "/mini-member-add":
                     m_id = int(val("mini_id"))
                     if not db.execute("SELECT 1 FROM mini_activities WHERE id=?", (m_id,)).fetchone():
@@ -3840,7 +4657,7 @@ class Portal(BaseHTTPRequestHandler):
                         "INSERT INTO mini_members(mini_id, name, paid, paid_date) VALUES (?,?,0,'')",
                         (m_id, mem_name),
                     )
-                    dest = f"/mini/{m_id}"
+                    dest = tracker_dest(m_id)
                 elif path == "/mini-member-toggle":
                     mem_id = int(val("id"))
                     m_id = int(val("mini_id"))
@@ -3853,12 +4670,12 @@ class Portal(BaseHTTPRequestHandler):
                         "UPDATE mini_members SET paid=?, paid_date=? WHERE id=? AND mini_id=?",
                         (next_paid, paid_dt, mem_id, m_id),
                     )
-                    dest = f"/mini/{m_id}"
+                    dest = tracker_dest(m_id)
                 elif path == "/mini-member-remove":
                     mem_id = int(val("id"))
                     m_id = int(val("mini_id"))
                     db.execute("DELETE FROM mini_members WHERE id=? AND mini_id=?", (mem_id, m_id))
-                    dest = f"/mini/{m_id}"
+                    dest = tracker_dest(m_id)
                 elif path == "/mini-log-add":
                     m_id = int(val("mini_id"))
                     if not db.execute("SELECT 1 FROM mini_activities WHERE id=?", (m_id,)).fetchone():
@@ -3899,15 +4716,146 @@ class Portal(BaseHTTPRequestHandler):
                     new_log_id = cur.lastrowid
                     for img_bytes in decoded_receipts:
                         db.execute("INSERT INTO mini_log_photos(log_id, image) VALUES (?,?)", (new_log_id, img_bytes))
-                    dest = f"/mini/{m_id}"
+                    dest = tracker_dest(m_id)
                 elif path == "/mini-log-delete":
                     lg_id = int(val("id"))
                     m_id = int(val("mini_id"))
                     db.execute("DELETE FROM mini_log_photos WHERE log_id=?", (lg_id,))
                     db.execute("DELETE FROM mini_logs WHERE id=? AND mini_id=?", (lg_id, m_id))
-                    dest = f"/mini/{m_id}"
+                    dest = tracker_dest(m_id)
 
                 # --- Editable Settings (Scoped by Sector) ---
+                elif path in ("/floor-unlock", "/floor-me", "/floor-plan", "/floor-plan-delete", "/floor-swap",
+                              "/floor-undo", "/floor-info", "/floor-pin"):
+                    f = int(val("floor", 2))
+                    if f not in FLOORS:
+                        raise ValueError()
+                    fr = floor_row(f)
+                    dest = f"/etagen/{f}"
+                    if path == "/floor-unlock":
+                        ip = self.client_ip()
+                        if login_wait(ip):
+                            return self.redirect(dest + "?pin=wrong")
+                        pin = data.get("pin", [""])[0].strip()
+                        salt, _, digest_v = (fr["pin"] or "").partition(".")
+                        if fr["pin"] and hmac.compare_digest(pin_digest(pin, salt), digest_v):
+                            login_succeeded(ip)
+                            extra_cookies.append(f"fl{f}={floor_pass(fr)}; HttpOnly; SameSite=Strict; Path=/; Max-Age=31536000")
+                        else:
+                            login_failed(ip)
+                            dest += "?pin=wrong"
+                    elif not self.floor_allowed(fr, can_manage_general):
+                        raise ValueError()
+                    elif path == "/floor-me":
+                        room = data.get("room", [""])[0].strip()
+                        if len(room) > 30:
+                            raise ValueError()
+                        if room:
+                            extra_cookies.append(f"myfloor={f}:{quote(room, safe='')}; HttpOnly; SameSite=Strict; Path=/; Max-Age=34560000")
+                        elif self.my_floor()[0] == f:
+                            extra_cookies.append("myfloor=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0")
+                    elif path == "/floor-plan":
+                        names = [" ".join(n.split()) for n in data.get("names", [])]
+                        if not names or len(names) > 40 or any(not n or len(n) > 30 for n in names) \
+                                or len({kd_norm(n) for n in names}) != len(names):
+                            raise ValueError("names")
+                        try:
+                            start = date.fromisoformat(val("start", 10))
+                        except ValueError:
+                            raise ValueError("start")
+                        if start.weekday() != 0 or abs((start - date.today()).days) > 400:
+                            raise ValueError("start")
+                        plans = kd_plans(f)
+                        first_raw = data.get("first", [""])[0]
+                        first = int(first_raw) if first_raw.isdigit() and int(first_raw) < len(names) else kd_default_first(plans, names, start)
+                        new_plan = {"start": start, "names": names, "first": first}
+                        kept, removed = kd_check_swaps(f, plans, new_plan)
+                        if data.get("action", [""])[0] != "save":
+                            return self.reply(self.floor_preview_page(t, lang, f, new_plan, kept, removed, is_admin))
+                        chain = " → ".join(names[(first + i) % len(names)] for i in range(min(len(names), 6)))
+                        chain += " → …" if len(names) > 6 else ""
+                        summary = t["kd_log_plan"].format(when=kd_short(start, lang), chain=chain)
+                        if removed:
+                            summary += " " + t["kd_log_removed"].format(n=len(removed))
+                        kd_log(f, summary)
+                        db.execute("DELETE FROM kd_plans WHERE floor=? AND start >= ?", (f, start.isoformat()))
+                        db.execute("INSERT INTO kd_plans(floor, start, names, first, created_at) VALUES (?,?,?,?,?)",
+                                   (f, start.isoformat(), json.dumps(names, ensure_ascii=False), first, int(time.time())))
+                        for grp, _label in removed:
+                            db.execute("DELETE FROM kd_swaps WHERE floor=? AND grp=?", (f, grp))
+                        kd_assign_colors(f, names)
+                        dest = f"/etagen/{f}?m={start:%Y-%m}#kalender"
+                    elif path == "/floor-plan-delete":
+                        kd_log(f, t["kd_log_delete"])
+                        db.execute("DELETE FROM kd_plans WHERE floor=?", (f,))
+                        db.execute("DELETE FROM kd_swaps WHERE floor=?", (f,))
+                    elif path == "/floor-undo":
+                        kd_undo(f)
+                        dest += "#kalender"
+                    elif path == "/floor-swap":
+                        today = date.today()
+                        try:
+                            days = sorted({date.fromisoformat(d) for d in data.get("days", [])})
+                        except ValueError:
+                            raise ValueError("days")
+                        if not days or len(days) > 60 or days[0] < today or days[-1] > today + timedelta(days=400):
+                            raise ValueError("days")
+                        plans = kd_plans(f)
+                        overrides = kd_overrides(f, days[0], days[-1])
+                        owner = {d: kd_room_on(plans, overrides, d) for d in days}
+                        if any(r is None for r in owner.values()):
+                            raise ValueError("days")
+                        action = data.get("action", [""])[0]
+                        groups = {}
+                        for d in days:
+                            groups.setdefault(kd_norm(owner[d]), []).append(d)
+                        if action == "swap":
+                            if len(groups) != 2:
+                                raise ValueError("swap_two")
+                            (ka, da), (kb, db_days) = groups.items()
+                            name_a, name_b = owner[da[0]], owner[db_days[0]]
+                            target = {d: name_b for d in da}
+                            target.update({d: name_a for d in db_days})
+                            summary = t["kd_log_swap"].format(
+                                a=f"{name_a} ({', '.join(kd_short(d, lang) for d in da[:6])})",
+                                b=f"{name_b} ({', '.join(kd_short(d, lang) for d in db_days[:6])})")
+                        elif action == "cover":
+                            room = data.get("room", [""])[0].strip()
+                            valid_names = {kd_norm(n): n for p in plans for n in p["names"]}
+                            if kd_norm(room) not in valid_names:
+                                raise ValueError("days")
+                            if kd_norm(room) in groups:
+                                raise ValueError("cover_same")
+                            room = valid_names[kd_norm(room)]
+                            target = {d: room for d in days}
+                            summary = t["kd_log_cover"].format(room=room, days=", ".join(kd_short(d, lang) for d in days[:8]))
+                        else:
+                            raise ValueError()
+                        kd_log(f, summary)
+                        grp = (db.execute("SELECT COALESCE(MAX(grp), 0) FROM kd_swaps WHERE floor=?", (f,)).fetchone()[0] or 0) + 1
+                        for d, new_room in target.items():
+                            old = overrides.get(d.isoformat())
+                            orig = old["orig"] if old else kd_week_room(plans, monday_of(d))
+                            db.execute("DELETE FROM kd_swaps WHERE floor=? AND day=?", (f, d.isoformat()))
+                            if kd_norm(new_room) != kd_norm(orig):
+                                db.execute("INSERT INTO kd_swaps(floor, grp, day, room, orig, label) VALUES (?,?,?,?,?,?)",
+                                           (f, grp, d.isoformat(), new_room, orig, summary[:200]))
+                        dest = f"/etagen/{f}?m={days[0]:%Y-%m}#kalender"
+                    elif path == "/floor-info":
+                        if not can_manage_general:
+                            raise ValueError()
+                        info = data.get("info", [""])[0].strip()
+                        if len(info) > 2000:
+                            raise ValueError()
+                        db.execute("UPDATE floors SET info=?, info_at=? WHERE id=?", (info, int(time.time()), f))
+                    elif path == "/floor-pin":
+                        if not can_manage_general:
+                            raise ValueError()
+                        pin = data.get("pin", [""])[0].strip()
+                        if pin and not re.fullmatch(r"[0-9]{4}", pin):
+                            raise ValueError("pin")
+                        salt = secrets.token_hex(8)
+                        db.execute("UPDATE floors SET pin=? WHERE id=?", (f"{salt}.{pin_digest(pin, salt)}" if pin else "", f))
                 elif path == "/save-setting":
                     key = val("key", 60)
                     if key not in DEFAULT_SETTINGS:
@@ -4134,7 +5082,7 @@ class Portal(BaseHTTPRequestHandler):
                     return self.reply("", 404)
             if path in USAGE_ACTIONS:
                 count_usage(USAGE_ACTIONS[path])
-            self.redirect(dest, voter_cookie=new_voter)
+            self.redirect(dest, voter_cookie=new_voter, extra_cookies=extra_cookies)
         except (ValueError, OverflowError) as err:
             reason = str(err.args[0]) if err.args else ""
             if reason == "conflict":
