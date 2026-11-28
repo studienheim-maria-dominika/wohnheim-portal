@@ -4,15 +4,7 @@ Ideas and agreed changes that are not built yet. Collected here so several can b
 
 ## Planned
 
-- **Hausdienste: no section PIN; the contact people edit their own entries.**
-  House duties are just contact people (e.g. "Pflanzendienst – Mia, Zimmer 312"); there is no coordinator for
-  them except the main admin, and it is easier if the people listed keep their info up to date themselves.
-  - Remove the Hausdienste section PIN (and its row under "Bereichs-PINs"); Hausdienste no longer needs
-    "Koordination freischalten".
-  - **Everyone logged in** (residents too, good faith) can add a duty, **edit** an entry (duty name + contact;
-    an edit button does not exist yet today, only add/remove) and remove one, with a confirmation before removing.
-  - The intro text of the page stays editable by the admin.
-  - Open question: should removing an entry also be open to everyone, or only editing/adding (removing by the admin)?
+(nothing at the moment)
 
 ## On hold
 
@@ -20,6 +12,15 @@ Ideas and agreed changes that are not built yet. Collected here so several can b
   fees go to upkeep): page with photo, calendar per bike, request with automatic price, Lissy confirms.
   Idea for later: private bikes with an owner PIN (owner confirms requests). Before building: ask Lissy how many
   bikes and prices between the flat rates (e.g. 3 weeks), and Kerstin whether private renting is okay.
+
+## Done (branch `reorganize`, not live yet)
+
+- Code split into one file per area (`wohnheim/`), automatic checks in `tests/`.
+- Activities bin: deleted activities and mini-activities can be restored by coordinators for 1 day;
+  only coordinators (with PIN) and admins delete whole activities.
+- Hausdienste: no section PIN; coordinators add and edit, only the admin removes entries and edits the intro.
+- Safety fixes: floor PIN also protects the floor's cash box, login limit behind the proxy, no links to other
+  websites through "next", PDFs whose name contains e.g. "–" open again.
 
 ## Done (launched 28.11.2026, second batch)
 

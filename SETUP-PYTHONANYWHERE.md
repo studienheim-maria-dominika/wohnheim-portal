@@ -31,17 +31,34 @@ If the site has stopped anyway, the same button starts it again: nothing is lost
 
 ### Installing changes
 
-Changes to the code are made on GitHub (e.g. with Claude Code). To put them live:
+Changes to the code are made on GitHub (e.g. with Claude Code). Only put changes live whose automatic checks
+pass (`python3 -m unittest`, see README.md). To put them live:
 
-1. On PythonAnywhere open **Consoles** → **Bash** and run:
+1. On PythonAnywhere open **Consoles** → **Bash** and save a copy of the data and the current version:
 
    ```bash
-   cd ~/claude-dorm-portal && git pull
+   cd ~/claude-dorm-portal && cp demo.sqlite3 ~/demo-before-update.sqlite3 && git rev-parse HEAD > ~/version-before-update.txt
    ```
 
-2. **Web** tab → **Reload**.
+2. Get the new version:
+
+   ```bash
+   git pull
+   ```
+
+3. **Web** tab → **Reload**. Open the site and click through what changed.
 
 This only updates code files. The live data (`demo.sqlite3`) and the `backups` folder are never touched.
+
+**Something wrong after an update? Go back to the version before (takes a minute, the data stays as it is):**
+
+```bash
+cd ~/claude-dorm-portal && git checkout $(cat ~/version-before-update.txt)
+```
+
+Then **Web** tab → **Reload**. Later, to follow the newest version again: `git checkout main && git pull`.
+Only if the data itself got damaged: copy `~/demo-before-update.sqlite3` back over `demo.sqlite3` and **Reload**
+(anything entered since the update is lost then).
 
 ### Backups
 
@@ -58,7 +75,7 @@ e.g. before asking for paid hosting.
 
 ### Section PINs (coordinator tools)
 
-Coordinator tools of Waschmaschinen, Tauschschrank, Aktivitäten and Hausdienste each need a section PIN
+Coordinator tools of Waschmaschinen, Tauschschrank and Aktivitäten each need a section PIN
 (start: **1111**). Coordinators unlock with "Koordination freischalten" (the phone remembers it) and change the
 PIN there with the old one. **New coordinators or a forgotten PIN:** sign in as `leitung` →
 Passwörter & Zugang → **Bereichs-PINs** → enter a new PIN for the section (no old PIN needed).
