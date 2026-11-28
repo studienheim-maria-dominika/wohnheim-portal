@@ -74,6 +74,23 @@ Ideas and agreed changes that are not built yet. Collected here so several can b
     for emergencies).
   - **Entry point for residents (decided):** "Mehr" menu + a tile under "Alle Bereiche" on the home page.
 
+- **Dates for mini-activities, an "all mini-activities" filter, and the next activity on the home page.**
+  - **Date (optional)** when creating a mini-activity; changeable later on its page ("Datum ändern" /
+    "Datum entfernen"). Shown on cards and pages, e.g. "📅 Mo 1.12.".
+  - **Filter on the Aktivitäten page:** [Nach Aktivität] (today's view) · [Nächster Termin] · [Zuletzt hinzugefügt].
+    The last two list **all** mini-activities across categories, each card showing its category; tapping opens it.
+    The same filter inside a category, then limited to that category. The phone remembers the chosen filter.
+  - **"Nächster Termin" order:** today and later by date → without date → past ones last, marked "vorbei".
+  - **Home page card:** "Nächste Aktivität: Movie Night · Mo 1.12." (links to it; "heute!" / "morgen");
+    only upcoming dates; no card if none. Floor budgets (hidden mini-activities of the floors) never appear.
+  - **Automatic clean-up (decided):** 3 days after its date a mini-activity is deleted automatically (the 3 days
+    leave time to log receipts and settle the budget). It goes to a **"Papierkorb"** that only coordinators see
+    (with the Aktivitäten section PIN), where it can be **restored for 1 day**; then it is gone for good, with
+    notes, photos and budget entries. Mini-activities without a date are never deleted automatically.
+  - **Open questions:**
+    1. Optional **time** next to the date (e.g. "Mo 1.12. · 20:00"): yes or no?
+    2. Who may change the date: **everyone** (like notes, good faith) or only coordinators with the section PIN?
+
 ## On hold
 
 - **Fahrradverleih (bike rental).** Most likely one or a few house bikes (left behind, managed by Lissy;
