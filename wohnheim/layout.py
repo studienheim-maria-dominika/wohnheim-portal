@@ -223,7 +223,8 @@ def _link(url, label, active, cls=""):
 
 def site_nav(t, section, show_admin):
     items = list(NAV_ITEMS) + ([("admin", "/admin", "admin_settings")] if show_admin else [])
-    links = "".join(_link(url, t[label], key == section) for key, url, label in items)
+    links = "".join(_link(url, t["msg_inbox" if (key == "message" and show_admin) else label], key == section)
+                    for key, url, label in items)
     return '<nav class="site-nav" aria-label="%s">%s</nav>' % (esc(t["nav_main"]), links)
 
 
@@ -238,7 +239,7 @@ def tab_bar(t, section, show_admin):
             ("duties", "/dienste", "house_duties")]
     if show_admin:
         more.append(("admin", "/admin", "admin_settings"))
-    more.append(("message", "/nachricht", "msg_nav"))
+    more.append(("message", "/nachricht", "msg_inbox" if show_admin else "msg_nav"))
     more.append(("install", "/app", "install_nav"))
     sheet = "".join(_link(url, t[label], key == section) for key, url, label in more)
     active = " active" if section in ("floors", "rules", "guest", "duties", "admin", "message") else ""

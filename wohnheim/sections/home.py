@@ -87,7 +87,7 @@ def home_dashboard(t, lang, is_admin, myfloor=""):
         new = db.execute("SELECT COUNT(*) FROM anon_msgs WHERE status='new'").fetchone()[0]
         if new:
             label = t["msg_home_one"] if new == 1 else t["msg_home_many"].format(n=new)
-            msgs = (f'<a class="live-card live-msg attention" href="/admin/nachrichten"><h3>{esc(t["msg_inbox"])}</h3>'
+            msgs = (f'<a class="live-card live-msg attention" href="/nachricht"><h3>{esc(t["msg_inbox"])}</h3>'
                     f'<p class="live-big">{esc(label)}</p></a>')
     return f'<div class="live-grid">{msgs}{kd}{next_act}{laundry}{news}{shelf}{guest}</div>'
 
@@ -103,7 +103,7 @@ def home_page(req, c):
         (t["rules_card_title"], t["card_rules_desc"], "regeln", "rules", 6),
         (t["activities_title"], t["card_activities_desc"], "aktivitaeten", "activities", 7),
         (t["floors_title"], "", "etagen", "floors", 3),
-        (t["msg_tile"], "", "nachricht", "message", 4),
+        (t["msg_inbox"] if can_manage_passwords else t["msg_tile"], "", "nachricht", "message", 4),
     ]
     if can_manage_passwords:
         cards.append((t["admin_settings"], t["card_admin_desc"], "admin", "admin", 4))

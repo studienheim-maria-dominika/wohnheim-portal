@@ -3,7 +3,7 @@ import re
 import secrets
 
 from ..database import db, USAGE_KINDS
-from ..layout import button, CHEVRON, esc, field, form, panel
+from ..layout import button, esc, field, form, panel
 from ..security import (
     local_path,
     login_failed,
@@ -41,11 +41,7 @@ def admin_page(req, c):
     """Page: path == '/admin' and can_manage_passwords"""
     t, role = c.t, c.role
     title = t["admin_settings"]
-    new_msgs = db.execute("SELECT COUNT(*) FROM anon_msgs WHERE status='new'").fetchone()[0]
-    body = (f'<a class="kd-tile msg-admin-link" href="/admin/nachrichten"><span class="kd-tile-num">✉</span>'
-            f'<span class="kd-tile-text"><strong>{esc(t["msg_inbox"])}</strong><span class="kd-tile-status">'
-            f'{esc(t["msg_home_many"].format(n=new_msgs) if new_msgs != 1 else t["msg_home_one"])}</span></span>{CHEVRON}</a>')
-    body += panel(
+    body = panel(
         t["change_resident_pw"],
         form("rotate", field(t["new_shared_pw"], "password", "password", 'minlength="10"') + button(t["change_logout_residents"])),
     )

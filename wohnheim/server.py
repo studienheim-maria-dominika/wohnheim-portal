@@ -486,13 +486,14 @@ class Portal(BaseHTTPRequestHandler):
         elif path.startswith("/mini/") and path[6:].isdigit():
             handler = activities.mini_page
         elif path == "/nachricht":
-            handler = messages.message_page
+            # Admins read the messages here (inbox); everyone else writes one.
+            handler = messages.inbox_page if is_admin else messages.message_page
         elif path.startswith("/liste/") and len(path.split("/")) == 4 and path.split("/")[2] in ("mini", "ann") and path.split("/")[3].isdigit():
             handler = news.signup_list_page
         elif path.startswith("/ablauf/") and is_admin and path[8:].removesuffix(".csv").isdigit():
             handler = news.slot_schedule_page
-        elif path == "/admin/nachrichten" and is_admin:
-            handler = messages.inbox_page
+        elif path == "/admin/nachrichten" and is_admin:   # old address (bookmarks)
+            return self.redirect("/nachricht" + (f"?{parsed.query}" if parsed.query else ""))
         elif path == "/etagen" or (path.startswith("/etagen/") and path.split("/")[2].isdigit()):
             handler = floors.floors_page
         elif path == "/dienste":

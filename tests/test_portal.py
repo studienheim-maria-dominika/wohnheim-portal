@@ -244,7 +244,7 @@ class T02_AllPagesOpen(unittest.TestCase):
         self.check("dienstleiter")
 
     def test_leitung(self):
-        self.check("leitung", ["/admin", "/admin/nachrichten", "/admin/nachrichten?f=todo", "/gast?sort=latest"])
+        self.check("leitung", ["/admin", "/nachricht?f=todo", "/nachricht?f=read", "/gast?sort=latest"])
 
     def test_links_on_pages_work(self):
         """Follow every link on the main pages (as admin, who sees the most) and expect no broken ones."""
@@ -548,8 +548,14 @@ class T10_AnonymousMessages(unittest.TestCase):
         self.assertEqual(r.post("/anon-send", body="Die Heizung im 3. Stock ist kalt")[0], 303)
         msg = q1("SELECT id FROM anon_msgs ORDER BY id DESC")
         admin = Phone("leitung")
-        self.assertIn("Heizung", admin.get("/admin/nachrichten")[2])
-        self.assertEqual(admin.post("/anon-status", id=msg, action="todo", f="new")[0], 303)
+        inbox = admin.get("/nachricht")[2]               # admins read the messages where others write them
+        self.assertIn("Heizung", inbox)
+        self.assertNotIn('action="/anon-send"', inbox)
+        self.assertIn('action="/anon-send"', r.get("/nachricht")[2])
+        self.assertIn('action="/anon-send"', Phone("dienstleiter").get("/nachricht")[2])
+        self.assertNotIn("/admin/nachrichten", admin.get("/admin")[2])   # no longer under Passwörter & Zugang
+        self.assertEqual(admin.get("/admin/nachrichten?f=todo")[1]["Location"], "/nachricht?f=todo")
+        self.assertEqual(admin.post("/anon-status", id=msg, action="todo", f="new"), (303, "/nachricht?f=new"))
         self.assertEqual(q1("SELECT status FROM anon_msgs WHERE id=?", msg), "todo")
 
     def test_daily_limit(self):

@@ -72,7 +72,7 @@ def message_page(req, c):
 
 
 def inbox_page(req, c):
-    """Page: path == '/admin/nachrichten' and is_admin"""
+    """Page: /nachricht for admins: the inbox (Neu / To-do / Gelesen)."""
     parsed, t = c.parsed, c.t
     title = t["msg_inbox"]
     with db:
@@ -82,7 +82,7 @@ def inbox_page(req, c):
         folder = "new"
     counts = {k: db.execute("SELECT COUNT(*) FROM anon_msgs WHERE status=?", (k,)).fetchone()[0] for k in ("new", "todo", "read")}
     tabs = "".join(
-        f'<a class="sort-pill{" active" if k == folder else ""}" href="/admin/nachrichten?f={k}">{esc(t["msg_f_" + k])} ({counts[k]})</a>'
+        f'<a class="sort-pill{" active" if k == folder else ""}" href="/nachricht?f={k}">{esc(t["msg_f_" + k])} ({counts[k]})</a>'
         for k in ("new", "todo", "read"))
     order = "created_at DESC" if folder != "read" else "status_at DESC"
     cards = ""
@@ -103,7 +103,7 @@ def inbox_page(req, c):
                   + (f'<p class="ann-body">{linkify(m["body"])}</p>' if m["body"] else "")
                   + note_photos_html("msg", m["id"]) + f'<div class="msg-actions">{buttons}</div></article>')
     hint = {"new": "", "todo": t["msg_todo_hint"], "read": t["msg_read_hint"]}[folder]
-    body = (f'<p><a href="/admin">{esc(t["msg_back_admin"])}</a></p><div class="booking-sort-bar">{tabs}</div>'
+    body = (f'<div class="booking-sort-bar">{tabs}</div>'
             + (f'<p class="edit-hint">{esc(hint)}</p>' if hint else "")
             + (f'<div class="ann-list">{cards}</div>' if cards else f'<p class="kd-empty">{esc(t["msg_empty"])}</p>'))
     c.body = body
@@ -146,6 +146,6 @@ def anon_status(req, c):
     else:
         raise ValueError()
     folder = data.get("f", ["new"])[0]
-    dest = f"/admin/nachrichten?f={folder if folder in ('new', 'todo', 'read') else 'new'}"
+    dest = f"/nachricht?f={folder if folder in ('new', 'todo', 'read') else 'new'}"
     c.dest = dest
     return True
