@@ -181,7 +181,7 @@ def tracker_html(mini, mini_id, t, summary=None):
             f'<input type="file" id="tracker-receipt-input" accept="image/jpeg,image/png,image/webp" multiple></label>'
             f'<div id="tracker-receipt-previews" class="tracker-thumb-row"></div>'
             + f'<button type="submit" id="tracker-log-submit">{esc(t["tracker_save_log_btn"])}</button>',
-            extra='id="tracker-log-form"',
+            extra='id="tracker-log-form" autocomplete="off"',
         )
         + "</div></details>"
     )

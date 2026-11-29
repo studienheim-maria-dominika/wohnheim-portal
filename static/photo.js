@@ -625,8 +625,9 @@ if (trackerForm) {
       const row = document.createElement("div");
       row.className = "tracker-item-row";
       row.innerHTML =
-        `<input type="text" class="tracker-item-name" maxlength="80" placeholder="${ph}">` +
-        `<input type="text" inputmode="decimal" class="tracker-item-amt" placeholder="0,00">` +
+        // autocomplete="off": phones must not fill in the item or price typed last time
+        `<input type="text" class="tracker-item-name" maxlength="80" placeholder="${ph}" autocomplete="off">` +
+        `<input type="text" inputmode="decimal" class="tracker-item-amt" placeholder="0,00" autocomplete="off">` +
         `<button type="button" class="btn-secondary tracker-remove-item" aria-label="Remove">×</button>`;
       itemsRowsEl.appendChild(row);
       syncTrackerExpense();
