@@ -2249,3 +2249,9 @@ footer a { color: inherit; text-decoration: underline; text-underline-offset: 0.
 
 /* Elements marked hidden stay hidden, whatever their layout rule says */
 [hidden] { display: none !important; }
+
+/* Swap page: month picker (one month at a time, see floors.js) */
+.kd-pick-month[hidden] { display: none; }
+.kd-pick-month + .kd-pick-month { margin-top: 1rem; }
+button.kd-nav { padding: 0; background: var(--paper); cursor: pointer; font: inherit; font-size: 1.2rem; line-height: 1; }
+.kd-picked { min-height: 1.4em; margin: 0.2rem 0 0.6rem; font-weight: 650; color: var(--ink); }

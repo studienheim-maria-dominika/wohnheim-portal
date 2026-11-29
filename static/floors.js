@@ -38,6 +38,27 @@
     countForm.addEventListener("submit", e => { e.preventDefault(); build(); });
   }
 
+  // Swap page: one month at a time; the arrows switch months. All months are in the same form,
+  // so days picked in different months stay picked. The line below counts them.
+  const picker = document.querySelector(".kd-picker");
+  if (picker) {
+    const months = Array.from(picker.querySelectorAll(".kd-pick-month"));
+    const show = i => months.forEach((m, k) => { m.hidden = k !== i; });
+    const start = months.findIndex(m => m.hasAttribute("data-show"));
+    show(start >= 0 ? start : 0);
+    picker.addEventListener("click", e => {
+      const btn = e.target.closest("button[data-go]");
+      if (btn) show(parseInt(btn.dataset.go, 10));
+    });
+    const count = document.querySelector(".kd-picked");
+    const update = () => {
+      const n = picker.querySelectorAll('input[name="days"]:checked').length;
+      count.textContent = n === 0 ? "" : (n === 1 ? count.dataset.one : count.dataset.many.replace("{n}", n));
+    };
+    picker.addEventListener("change", update);
+    update();
+  }
+
   // Preview: changing who starts updates the preview right away.
   const first = document.querySelector("select.kd-first");
   if (first) {

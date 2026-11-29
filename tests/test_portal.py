@@ -506,6 +506,23 @@ class T09_Floors(unittest.TestCase):
         self.assertEqual(p.post("/floor-swap", floor="3", days=day, room="303", action="offer")[0], 303)
         self.assertEqual(p.post("/floor-undo", floor="3")[0], 303)
 
+    def test_swap_page_is_a_month_calendar(self):
+        p = Phone("residents")
+        monday = date.today() - timedelta(days=date.today().weekday())
+        p.post("/floor-plan", floor="2", names=["201", "202"], start=monday.isoformat(), first="0", action="save")
+        page = p.get("/etagen/2")[2]
+        self.assertIn(f'/etagen/2/tausch?m={date.today():%Y-%m}', page)
+        later = (date.today().replace(day=1) + timedelta(days=160)).replace(day=10)
+        swap = p.get(f"/etagen/2/tausch?m={later:%Y-%m}")[2]
+        self.assertEqual(swap.count('class="kd-pick-month"'), 13)               # this month + the next 12
+        self.assertNotIn("tausch?w=", swap)                                        # no "show more weeks" anymore
+        self.assertIn(f'value="{later.isoformat()}"', swap)
+        self.assertEqual(swap.count(f'value="{later.isoformat()}"'), 1)            # each day only once
+        self.assertRegex(swap, r'data-i="\d+" data-show>.{0,400}' + str(later.year))
+        # offering a day five months ahead works
+        self.assertEqual(p.post("/floor-swap", floor="2", days=later.isoformat(), action="offer")[0], 303)
+        self.assertEqual(q1("SELECT COUNT(*) FROM kd_offers WHERE floor=2 AND day=?", later.isoformat()), 1)
+
     def test_floor_pin_protects_floor_and_cash_box(self):
         admin = Phone("leitung")
         self.assertEqual(admin.post("/floor-pin", floor="4", pin="4711")[0], 303)

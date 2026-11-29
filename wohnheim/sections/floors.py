@@ -244,7 +244,7 @@ def kd_status(f, room, today):
 
 
 def kd_cell(d, room, prev_room, hues, *, outside=False, today=None, mine_key="", first_visible=False, pick=False, lang="de",
-            offered=False):
+            offered=False, plain_num=False):
     cls = ["kd-day"]
     style = ""
     tag = ""
@@ -260,7 +260,7 @@ def kd_cell(d, room, prev_room, hues, *, outside=False, today=None, mine_key="",
         cls.append("none")
     if today and d == today:
         cls.append("today")
-    num_txt = (f"{d.day}.{d.month}." if lang == "de" else f"{d.day}/{d.month}") if (pick and (d.day == 1 or first_visible)) else str(d.day)
+    num_txt = (f"{d.day}.{d.month}." if lang == "de" else f"{d.day}/{d.month}") if (pick and not plain_num and (d.day == 1 or first_visible)) else str(d.day)
     num = f'<span class="kd-num">{num_txt}</span>'
     if offered:
         num += '<span class="kd-offer" aria-hidden="true"></span>'
@@ -299,31 +299,50 @@ def kd_month_html(f, year, month, lang, my_room, today):
             + kd_legend_html(f, seen, lang if offered else None))
 
 
-def kd_pick_html(f, lang, today, weeks):
-    """Selectable days (this week + the next weeks), for one-off swaps. Spans months without paging."""
+def kd_pick_html(f, lang, t, today, start_month):
+    """Calendar for picking days (swap / offer): the same month view as the floor page, one month at a time.
+    All months (this one + the next 12) are in the same form, so days picked in different months stay picked;
+    floors.js shows one month and the arrows switch between them (without JavaScript they are listed one below the other)."""
     plans = kd_plans(f)
     hues = kd_hues(f)
-    start = monday_of(today)
-    end = start + timedelta(days=7 * weeks - 1)
-    overrides = kd_overrides(f, start - timedelta(days=1), end)
-    offered = kd_offers(f, plans, overrides, start, end, today)
     head = "".join(f"<span>{w}</span>" for w in WEEKDAYS[lang])
-    rows, prev = "", kd_room_on(plans, overrides, start - timedelta(days=1))
-    seen = []
-    for w in range(weeks):
-        monday = start + timedelta(days=7 * w)
-        row = ""
-        for i in range(7):
-            d = monday + timedelta(days=i)
+    first_month = today.replace(day=1)
+    months = []
+    for i in range(KD_AHEAD_MONTHS + 1):
+        m0 = first_month.month - 1 + i
+        months.append(date(first_month.year + m0 // 12, m0 % 12 + 1, 1))
+    show = start_month if start_month in months else first_month
+    blocks = ""
+    for i, first in enumerate(months):
+        last = (date(first.year + (first.month == 12), first.month % 12 + 1, 1) - timedelta(days=1))
+        grid_start, grid_end = monday_of(first), monday_of(last) + timedelta(days=6)
+        overrides = kd_overrides(f, grid_start - timedelta(days=1), grid_end)
+        offered = kd_offers(f, plans, overrides, grid_start, grid_end, today)
+        cells, prev, seen = "", kd_room_on(plans, overrides, grid_start - timedelta(days=1)), []
+        d = grid_start
+        while d <= grid_end:
             room = kd_room_on(plans, overrides, d)
-            if d >= today:
-                kd_seen(seen, room)
-            row += kd_cell(d, room, prev, hues, today=today, first_visible=(w == 0 and i == 0), pick=True, lang=lang,
-                           offered=d.isoformat() in offered)
+            if d.month == first.month:
+                if d >= today:
+                    kd_seen(seen, room)
+                # days of the neighbouring months are only shown faintly: they are picked in their own month
+                cells += kd_cell(d, room, prev, hues, today=today, first_visible=(d == first), pick=True, lang=lang,
+                                 offered=d.isoformat() in offered, plain_num=True)
+            else:
+                cells += kd_cell(d, room, prev, hues, outside=True, today=today, lang=lang)
             prev = room
-        rows += row
-    return (f'<div class="kd-cal kd-pick"><div class="kd-head">{head}</div><div class="kd-grid">{rows}</div></div>'
-            + kd_legend_html(f, seen, lang if offered else None))
+            d += timedelta(days=1)
+        prev_btn = (f'<button type="button" class="kd-nav" data-go="{i - 1}" aria-label="{esc(t["kd_prev"])}">‹</button>'
+                    if i > 0 else '<span class="kd-nav off">‹</span>')
+        next_btn = (f'<button type="button" class="kd-nav" data-go="{i + 1}" aria-label="{esc(t["kd_next"])}">›</button>'
+                    if i < len(months) - 1 else '<span class="kd-nav off">›</span>')
+        blocks += (f'<div class="kd-pick-month" data-i="{i}"{" data-show" if first == show else ""}>'
+                   f'<div class="kd-monthbar">{prev_btn}<strong>{MONTHS[lang][first.month - 1]} {first.year}</strong>{next_btn}</div>'
+                   f'<div class="kd-cal kd-pick"><div class="kd-head">{head}</div><div class="kd-grid">{cells}</div></div>'
+                   + kd_legend_html(f, seen, lang if offered else None) + "</div>")
+    count = (f'<p class="kd-picked" data-one="{esc(t["kd_picked_one"])}" data-many="{esc(t["kd_picked_many"])}" '
+             f'aria-live="polite"></p>')
+    return f'<div class="kd-picker">{blocks}</div>{count}'
 
 
 def kd_legend_html(f, rooms, offer_lang=None):
@@ -460,7 +479,7 @@ def floors_page(req, c):
 
             cal = kd_month_html(f, shown.year, shown.month, lang, my_here, today)
             actions = (f'<div class="kd-actions"><a class="btn-secondary" href="/etagen/{f}/plan">{esc(t["kd_edit_plan"])}</a>'
-                       + (f'<a class="btn-secondary" href="/etagen/{f}/tausch">{esc(t["kd_swap_once"])}</a>' if plans else "")
+                       + (f'<a class="btn-secondary" href="/etagen/{f}/tausch?m={shown:%Y-%m}">{esc(t["kd_swap_once"])}</a>' if plans else "")
                        + "</div>")
             calendar = (f'<section class="kd-section" id="kalender"><h2>{esc(t["kd_heading"])}</h2>{status}'
                         + ("" if plans else f'<p class="kd-empty">{esc(t["kd_no_plan"])}</p>')
@@ -565,19 +584,18 @@ def floors_page(req, c):
             plans = kd_plans(f)
             if not plans:
                 return req.redirect(f"/etagen/{f}")
-            try:
-                weeks = max(4, min(52, int(qs.get("w", ["10"])[0])))
+            try:   # open at the month that was shown on the floor page (?m=2027-05)
+                y, m = (int(x) for x in qs.get("m", [""])[0].split("-"))
+                start_month = date(y, m, 1)
             except ValueError:
-                weeks = 10
+                start_month = today.replace(day=1)
             names_now = (kd_plan_at(plans, monday_of(today)) or plans[-1])["names"]
             opts = "".join(f'<option value="{esc(n)}">{esc(n)}</option>' for n in names_now)
-            more = (f'<p><a href="/etagen/{f}/tausch?w={min(52, weeks + 10)}">{esc(t["kd_more_weeks"])}</a></p>'
-                    if weeks < 52 else "")
             body = (f'<p><a href="/etagen/{f}">{esc(t["kd_back_floor"].format(floor=f))}</a></p>'
                     f'<p class="editable-msg">{esc(t["kd_swap_intro"])}</p>'
                     + form("floor-swap",
                            f'<input type="hidden" name="floor" value="{f}">'
-                           + kd_pick_html(f, lang, today, weeks)
+                           + kd_pick_html(f, lang, t, today, start_month)
                            + f'<div class="kd-swap-actions"><button type="submit" name="action" value="swap">{esc(t["kd_swap_btn"])}</button>'
                            f'<div class="kd-cover"><label>{esc(t["kd_cover_label"])}<select name="room">{opts}</select></label>'
                            f'<button type="submit" name="action" value="cover" class="btn-secondary">{esc(t["kd_cover_btn"])}</button></div></div>'
@@ -585,7 +603,7 @@ def floors_page(req, c):
                            f'<button type="submit" name="action" value="offer" class="btn-secondary">{esc(t["kd_offer_btn"])}</button>'
                            f'<button type="submit" name="action" value="unoffer" class="btn-secondary">{esc(t["kd_unoffer_btn"])}</button></div>',
                            extra='class="kd-swap-form"')
-                    + more + asset_script("floors.js"))
+                    + asset_script("floors.js"))
     c.body = body
     c.title = title
     return True
