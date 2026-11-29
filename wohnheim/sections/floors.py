@@ -10,7 +10,7 @@ from urllib.parse import parse_qs, quote, unquote
 
 from ..budget import tracker_html
 from ..database import db
-from ..layout import asset_script, button, CHEVRON, esc, form, icon_control, panel, render_message_html
+from ..layout import asset_script, button, CHEVRON, esc, form, icon_control, message_block, panel, render_message_html
 from ..security import floor_pass, login_failed, login_succeeded, login_wait, pin_digest
 from ..texts import TEXT
 
@@ -407,7 +407,7 @@ def floors_page(req, c):
             tiles += (f'<a class="kd-tile{" is-mine" if my_f == f else ""}" href="/etagen/{f}">'
                       f'<span class="kd-tile-num">{f}</span><span class="kd-tile-text"><strong>{esc(t["floor_name"].format(floor=f))}</strong>'
                       f'{status}{mine}</span>{CHEVRON}</a>')
-        body = f'<p class="editable-msg">{esc(t["floors_intro"])}</p><div class="kd-tiles">{tiles}</div>'
+        body = message_block("floors_intro", lang, is_admin, "/etagen") + f'<div class="kd-tiles">{tiles}</div>'
     else:
         f = int(parts[2])
         if f not in FLOORS or len(parts) > 4 or (len(parts) == 4 and parts[3] not in ("plan", "tausch")):
@@ -469,7 +469,7 @@ def floors_page(req, c):
                 opts = (f'<option value="" disabled{"" if my_here else " selected"}>{esc(t["kd_pick_room"])}</option>'
                         + "".join(f'<option value="{esc(n)}"{" selected" if kd_norm(n) == kd_norm(my_here) else ""}>{esc(n)}</option>'
                                   for n in names_now))
-                me_html += (f'<p class="kd-me-hint">{esc(t["kd_my_room_hint"])}</p>' + form(
+                me_html += (message_block("kd_my_room_hint", lang, is_admin, f"/etagen/{f}", "editable-msg kd-me-hint") + form(
                     "floor-me", f'<input type="hidden" name="floor" value="{f}">'
                     f'<div class="kd-me-row"><select name="room" required aria-label="{esc(t["kd_my_room"])}">{opts}</select>'
                     + button(t["kd_save"], "btn-sm") + "</div>")
@@ -511,7 +511,8 @@ def floors_page(req, c):
 
             # floor budget (same tracker as in activities)
             mini = db.execute("SELECT * FROM mini_activities WHERE id=?", (fr["mini_id"],)).fetchone()
-            tracker, lightbox = tracker_html(mini, fr["mini_id"], t, summary=t["kd_budget"])
+            tracker, lightbox = tracker_html(mini, fr["mini_id"], t, summary=t["kd_budget"], lang=lang, can_edit=is_admin,
+                                             next_path=f"/etagen/{f}#kasse")
             tracker = f'<div id="kasse">{tracker}</div>'
 
             settings = ""
@@ -558,7 +559,7 @@ def floors_page(req, c):
                 label = f'{WEEKDAYS[lang][0]} {day_txt}{sfx}'
                 start_opts += f'<option value="{mo.isoformat()}"{" selected" if mo == next_mon else ""}>{esc(label)}</option>'
             body = (f'<p><a href="/etagen/{f}">{esc(t["kd_back_floor"].format(floor=f))}</a></p>'
-                    f'<p class="editable-msg">{esc(t["kd_plan_intro"])}</p>'
+                    + message_block("kd_plan_intro", lang, is_admin, f"/etagen/{f}/plan") +
                     f'<section class="kd-section">'
                     f'<form method="get" action="/etagen/{f}/plan" class="kd-count-form" id="kd-count-form">'
                     f'<label>{esc(t["kd_plan_count"])}<input type="number" name="n" min="1" max="40" value="{count}" '
@@ -592,7 +593,7 @@ def floors_page(req, c):
             names_now = (kd_plan_at(plans, monday_of(today)) or plans[-1])["names"]
             opts = "".join(f'<option value="{esc(n)}">{esc(n)}</option>' for n in names_now)
             body = (f'<p><a href="/etagen/{f}">{esc(t["kd_back_floor"].format(floor=f))}</a></p>'
-                    f'<p class="editable-msg">{esc(t["kd_swap_intro"])}</p>'
+                    + message_block("kd_swap_intro", lang, is_admin, f"/etagen/{f}/tausch")
                     + form("floor-swap",
                            f'<input type="hidden" name="floor" value="{f}">'
                            + kd_pick_html(f, lang, t, today, start_month)

@@ -345,7 +345,7 @@ class Portal(BaseHTTPRequestHandler):
         can_act = self.section_ok("activities", level)
 
         if path == "/app":
-            return self.reply(page(t["install_title"], install_page_html(t), lang=lang, current_path=path,
+            return self.reply(page(t["install_title"], install_page_html(t, lang, is_admin), lang=lang, current_path=path,
                                    level=level, tabbar=tab_bar(t, "", can_manage_passwords) if role else ""))
 
         if not role:

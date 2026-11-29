@@ -7,7 +7,7 @@ from datetime import date, datetime
 from urllib.parse import parse_qs
 
 from ..database import db
-from ..layout import button, esc, form, linkify
+from ..layout import button, esc, form, linkify, message_block
 from ..posts import note_photos_html, parse_note_photos, save_note_photos
 
 
@@ -51,14 +51,13 @@ def anon_rate_ok(keys):
 
 def message_page(req, c):
     """Page: path == '/nachricht'"""
-    parsed, t = c.parsed, c.t
+    parsed, t, lang = c.parsed, c.t, c.lang
     title = t["msg_title"]
     if parse_qs(parsed.query).get("gesendet") == ["1"]:
-        body = (f'<section class="msg-sent"><h2>{esc(t["msg_sent_title"])}</h2><p>{esc(t["msg_sent_text"])}</p>'
+        body = (f'<section class="msg-sent"><h2>{esc(t["msg_sent_title"])}</h2>{message_block("msg_sent_text", lang, False, "/nachricht")}'
                 f'<p><a href="/nachricht">{esc(t["msg_another"])}</a> · <a href="/">{esc(t["back_overview"])}</a></p></section>')
     else:
-        body = (f'<p class="editable-msg">{esc(t["msg_intro"])}</p>'
-                f'<ul class="msg-promises"><li>{esc(t["msg_p1"])}</li><li>{esc(t["msg_p2"])}</li><li>{esc(t["msg_p3"])}</li></ul>'
+        body = (message_block("msg_intro", lang, False, "/nachricht", "editable-msg msg-intro")
                 + "<section>" + form(
                     "anon-send",
                     f'<label>{esc(t["msg_text_label"])}<textarea name="body" rows="6" maxlength="3000" required '
@@ -73,7 +72,7 @@ def message_page(req, c):
 
 def inbox_page(req, c):
     """Page: /nachricht for admins: the inbox (Neu / To-do / Gelesen)."""
-    parsed, t = c.parsed, c.t
+    parsed, t, lang = c.parsed, c.t, c.lang
     title = t["msg_inbox"]
     with db:
         anon_purge()
@@ -105,7 +104,13 @@ def inbox_page(req, c):
     hint = {"new": "", "todo": t["msg_todo_hint"], "read": t["msg_read_hint"]}[folder]
     body = (f'<div class="booking-sort-bar">{tabs}</div>'
             + (f'<p class="edit-hint">{esc(hint)}</p>' if hint else "")
-            + (f'<div class="ann-list">{cards}</div>' if cards else f'<p class="kd-empty">{esc(t["msg_empty"])}</p>'))
+            + (f'<div class="ann-list">{cards}</div>' if cards else f'<p class="kd-empty">{esc(t["msg_empty"])}</p>')
+            # Admins see the inbox instead of the send page, so the texts residents see there are edited here.
+            + f'<details class="drawer-box msg-texts"><summary>{esc(t["msg_texts_title"])}</summary><div class="drawer-body">'
+            f'<h3>{esc(t["msg_texts_before"])}</h3>'
+            + message_block("msg_intro", lang, True, "/nachricht", "editable-msg msg-intro")
+            + f'<h3>{esc(t["msg_texts_after"])}</h3>'
+            + message_block("msg_sent_text", lang, True, "/nachricht") + "</div></details>")
     c.body = body
     c.title = title
     return True

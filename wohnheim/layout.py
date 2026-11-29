@@ -270,12 +270,12 @@ def fmt_dur(minutes, t):
     return "%d %s" % (m, t["mins_short"])
 
 
-def install_page_html(t):
+def install_page_html(t, lang="de", can_edit=False):
     """'Install the app' page: QR code to print or show, and short instructions for iPhone and Android."""
     steps_ios = "".join(f"<li>{esc(x)}</li>" for x in t["install_ios_steps"])
     steps_android = "".join(f"<li>{esc(x)}</li>" for x in t["install_android_steps"])
     return (
-        f'<p class="install-lead">{esc(t["install_lead"])}</p>'
+        message_block("install_lead", lang, can_edit, "/app", "editable-msg install-lead") +
         f'<div class="install-grid">'
         f'<section class="install-qr-card"><h2>{esc(t["install_qr_title"])}</h2>'
         f'<div id="install-qr" class="install-qr" aria-label="{esc(t["install_qr_title"])}"></div>'

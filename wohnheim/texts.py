@@ -47,6 +47,43 @@ DEFAULT_SETTINGS = {
         "Bitte schau auf WhatsApp nach der Bestätigung durch Kerstin. "
         "Nach der Bestätigung überweise den Betrag bitte an: [Platzhalter: Bankverbindung / PayPal-Daten hier eintragen].",
     ),
+    # Texts the admin can edit with the pencil (✏️); these are only the starting wording.
+    "msg_intro": (
+        "Something bothering you, or an idea you would rather not say in person? Write to the administration anonymously.\n- No name and no room number are sent, and nothing about your phone is stored with the message.\n- Photos are cleaned on your phone before sending (hidden data such as location is removed).\n- There is no reply, so nobody can trace it back. Changes simply happen.",
+        "Stört dich etwas, oder hast du eine Idee, die du lieber nicht persönlich sagen möchtest? Schreib der Verwaltung anonym.\n- Es werden weder Name noch Zimmernummer gesendet, und nichts über dein Handy wird mit der Nachricht gespeichert.\n- Fotos werden vor dem Senden auf deinem Handy bereinigt (versteckte Daten wie der Standort werden entfernt).\n- Es gibt keine Antwort, damit nichts zurückverfolgt werden kann. Änderungen passieren einfach.",
+    ),
+    "msg_sent_text": (
+        "Your message has arrived anonymously.",
+        "Deine Nachricht ist anonym angekommen.",
+    ),
+    "floors_intro": (
+        "Kitchen duty rota and floor budget for each floor.",
+        "Küchendienst-Plan und Etagenkasse für jede Etage.",
+    ),
+    "kd_my_room_hint": (
+        "Is this your floor? Choose your room once: your days are highlighted and the home page shows your kitchen duty.",
+        "Ist das deine Etage? Wähle einmal dein Zimmer: Deine Tage werden hervorgehoben und die Startseite zeigt deinen Küchendienst.",
+    ),
+    "kd_plan_intro": (
+        "Enter how many rooms take part, then the rooms in their order (usually room numbers, e.g. 503 or 506a). From the start week on, the rota repeats in this order.",
+        "Gib ein, wie viele Zimmer mitmachen, und dann die Zimmer in ihrer Reihenfolge (meist Zimmernummern, z. B. 503 oder 506a). Ab der Startwoche wiederholt sich der Plan in dieser Reihenfolge.",
+    ),
+    "kd_swap_intro": (
+        "Tap the days to swap. For a swap, choose days of both rooms (e.g. your Monday and Ana's Monday). The colours change only for these days.",
+        "Tippe die Tage an, die getauscht werden. Für einen Tausch wähle Tage von beiden Zimmern (z. B. deinen Montag und Anas Montag). Die Farben ändern sich nur an diesen Tagen.",
+    ),
+    "tracker_logs_hint": (
+        "Newest first. An entry can be deleted for 30 minutes after saving it. Entries are removed automatically after 1 year; the balance stays the same.",
+        "Neueste zuerst. Ein Eintrag kann bis 30 Minuten nach dem Speichern gelöscht werden. Nach 1 Jahr werden Einträge automatisch entfernt; der Kassenstand bleibt gleich.",
+    ),
+    "ev_autodelete_hint": (
+        "3 days after the date this mini-activity is removed automatically (coordinators can restore it for 1 day).",
+        "3 Tage nach dem Datum wird diese Mini-Aktivität automatisch entfernt (Koordination kann sie 1 Tag lang wiederherstellen).",
+    ),
+    "install_lead": (
+        "Put the portal on your home screen: it then opens like an app, without the browser bar. No app store needed.",
+        "Lege das Portal auf deinen Startbildschirm: Es öffnet sich dann wie eine App, ohne Browserleiste. Kein App Store nötig.",
+    ),
     "duties_intro": (
         "Contact persons for our shared house duties.",
         "Ansprechpersonen für unsere gemeinsamen Hausdienste.",
@@ -81,7 +118,7 @@ DEFAULT_SETTINGS = {
 
 
 ADMIN_ONLY_SETTINGS = {"mini_notes_hint", "calendar_hint", "guest_rules", "booking_thanks", "house_rules_text",
-                       "duties_intro"}
+                       "duties_intro", "msg_intro", "msg_sent_text", "floors_intro", "kd_my_room_hint", "kd_plan_intro", "kd_swap_intro", "tracker_logs_hint", "ev_autodelete_hint", "install_lead"}
 
 
 GENERAL_SETTINGS = set(DEFAULT_SETTINGS.keys()) - ADMIN_ONLY_SETTINGS
@@ -350,8 +387,6 @@ TEXT = {
         "tracker_save_log_btn": "Save Entry & Update Balance",
         "tracker_logs_heading": "Expense & Receipt Logs",
         "tracker_no_logs": "No expenses logged yet.",
-        "tracker_logs_hint": "Newest first. An entry can be deleted for 30 minutes after saving it. "
-                             "Entries are removed automatically after 1 year; the balance stays the same.",
         "tracker_log_delete": "Delete (still {mins} min)",
         "tracker_log_delete_confirm": "Delete this entry?",
         "tracker_log_summary": "took out {out}, put back {back}",
@@ -657,8 +692,6 @@ TEXT = {
         "tracker_save_log_btn": "Eintrag speichern & Kasse aktualisieren",
         "tracker_logs_heading": "Ausgaben- & Beleg-Verlauf",
         "tracker_no_logs": "Noch keine Ausgaben eingetragen.",
-        "tracker_logs_hint": "Neueste zuerst. Ein Eintrag kann bis 30 Minuten nach dem Speichern gelöscht werden. "
-                             "Nach 1 Jahr werden Einträge automatisch entfernt; der Kassenstand bleibt gleich.",
         "tracker_log_delete": "Löschen (noch {mins} Min.)",
         "tracker_log_delete_confirm": "Diesen Eintrag löschen?",
         "tracker_log_summary": "hat {out} entnommen, {back} zurückgelegt",
@@ -715,7 +748,6 @@ TEXT["en"].update({
     "skip_to_content": "Skip to content",
     "install_title": "Install the app",
     "install_nav": "Install app",
-    "install_lead": "Put the portal on your home screen: it then opens like an app, without the browser bar. No app store needed.",
     "install_qr_title": "Scan to open the portal",
     "install_btn": "Install now",
     "install_print": "Print QR poster",
@@ -776,7 +808,6 @@ TEXT["de"].update({
     "skip_to_content": "Zum Inhalt springen",
     "install_title": "App installieren",
     "install_nav": "App installieren",
-    "install_lead": "Lege das Portal auf deinen Startbildschirm: Es öffnet sich dann wie eine App, ohne Browserleiste. Kein App Store nötig.",
     "install_qr_title": "Scannen, um das Portal zu öffnen",
     "install_btn": "Jetzt installieren",
     "install_print": "QR-Poster drucken",
@@ -884,7 +915,6 @@ FLOOR_TEXT = {
     "en": {
         "floors_nav": "Floors",
         "floors_title": "Floors",
-        "floors_intro": "Kitchen duty rota and floor budget for each floor.",
         "floor_name": "Floor {floor}",
         "floor_card_desc": "Kitchen duty & floor budget",
         "kd_home_title": "Kitchen duty · Floor {floor}",
@@ -907,7 +937,6 @@ FLOOR_TEXT = {
         "kd_next": "Next month",
         "kd_my_room": "My room",
         "kd_pick_room": "– choose room –",
-        "kd_my_room_hint": "Is this your floor? Choose your room once: your days are highlighted and the home page shows your kitchen duty.",
         "kd_my_room_set": "My room: {room}",
         "kd_change": "change",
         "kd_forget": "This is not my floor",
@@ -974,7 +1003,6 @@ FLOOR_TEXT = {
         "ev_add": "add date",
         "ev_change": "change",
         "ev_clear": "Remove date",
-        "ev_autodelete_hint": "3 days after the date this mini-activity is removed automatically (coordinators can restore it for 1 day).",
         "view_by_cat": "By activity",
         "view_soon": "Next date",
         "view_new": "Latest added",
@@ -984,17 +1012,15 @@ FLOOR_TEXT = {
         "bin_restore": "Restore",
         "msg_tile": "Message to the administration",
         "msg_title": "Anonymous message to the administration",
-        "msg_intro": "Something bothering you, or an idea you would rather not say in person? Write to the administration anonymously.",
-        "msg_p1": "No name and no room number are sent, and nothing about your phone is stored with the message.",
-        "msg_p2": "Photos are cleaned on your phone before sending (hidden data such as location is removed).",
-        "msg_p3": "There is no reply, so nobody can trace it back. Changes simply happen.",
         "msg_text_label": "Your message",
         "msg_text_ph": "What would you like to tell the administration?",
         "msg_send": "Send anonymously",
         "msg_sent_title": "Thank you!",
-        "msg_sent_text": "Your message has arrived anonymously.",
         "msg_another": "Write another message",
         "msg_inbox": "Messages",
+        "msg_texts_title": "Texts residents see on the message page",
+        "msg_texts_before": "Above the message box",
+        "msg_texts_after": "After sending",
         "msg_f_new": "New",
         "msg_f_todo": "To-do",
         "msg_f_read": "Read",
@@ -1034,7 +1060,6 @@ FLOOR_TEXT = {
         "kd_back_floor": "← Back to floor {floor}",
         "kd_back_floors": "← All floors",
         "kd_plan_title": "Edit rota · Floor {floor}",
-        "kd_plan_intro": "Enter how many rooms take part, then the rooms in their order (usually room numbers, e.g. 503 or 506a). From the start week on, the rota repeats in this order.",
         "kd_plan_count": "Number of rooms",
         "kd_plan_names": "Rooms in order",
         "kd_plan_room": "Room {n}",
@@ -1054,7 +1079,6 @@ FLOOR_TEXT = {
         "kd_save_plan": "Save rota",
         "kd_back_edit": "Back",
         "kd_swap_title": "Swap once · Floor {floor}",
-        "kd_swap_intro": "Tap the days to swap. For a swap, choose days of both rooms (e.g. your Monday and Ana's Monday). The colours change only for these days.",
         "kd_swap_btn": "Swap these days",
         "kd_cover_label": "Or: these days are taken over by",
         "kd_cover_btn": "Take over",
@@ -1075,7 +1099,6 @@ FLOOR_TEXT = {
     "de": {
         "floors_nav": "Etagen",
         "floors_title": "Etagen",
-        "floors_intro": "Küchendienst-Plan und Etagenkasse für jede Etage.",
         "floor_name": "Etage {floor}",
         "floor_card_desc": "Küchendienst & Etagenkasse",
         "kd_home_title": "Küchendienst · Etage {floor}",
@@ -1098,7 +1121,6 @@ FLOOR_TEXT = {
         "kd_next": "Nächster Monat",
         "kd_my_room": "Mein Zimmer",
         "kd_pick_room": "– Zimmer wählen –",
-        "kd_my_room_hint": "Ist das deine Etage? Wähle einmal dein Zimmer: Deine Tage werden hervorgehoben und die Startseite zeigt deinen Küchendienst.",
         "kd_my_room_set": "Mein Zimmer: {room}",
         "kd_change": "ändern",
         "kd_forget": "Das ist nicht meine Etage",
@@ -1165,7 +1187,6 @@ FLOOR_TEXT = {
         "ev_add": "Datum eintragen",
         "ev_change": "ändern",
         "ev_clear": "Datum entfernen",
-        "ev_autodelete_hint": "3 Tage nach dem Datum wird diese Mini-Aktivität automatisch entfernt (Koordination kann sie 1 Tag lang wiederherstellen).",
         "view_by_cat": "Nach Aktivität",
         "view_soon": "Nächster Termin",
         "view_new": "Zuletzt hinzugefügt",
@@ -1175,17 +1196,15 @@ FLOOR_TEXT = {
         "bin_restore": "Wiederherstellen",
         "msg_tile": "Nachricht an die Verwaltung",
         "msg_title": "Anonyme Nachricht an die Verwaltung",
-        "msg_intro": "Stört dich etwas, oder hast du eine Idee, die du lieber nicht persönlich sagen möchtest? Schreib der Verwaltung anonym.",
-        "msg_p1": "Es werden weder Name noch Zimmernummer gesendet, und nichts über dein Handy wird mit der Nachricht gespeichert.",
-        "msg_p2": "Fotos werden vor dem Senden auf deinem Handy bereinigt (versteckte Daten wie der Standort werden entfernt).",
-        "msg_p3": "Es gibt keine Antwort, damit nichts zurückverfolgt werden kann. Änderungen passieren einfach.",
         "msg_text_label": "Deine Nachricht",
         "msg_text_ph": "Was möchtest du der Verwaltung mitteilen?",
         "msg_send": "Anonym senden",
         "msg_sent_title": "Danke!",
-        "msg_sent_text": "Deine Nachricht ist anonym angekommen.",
         "msg_another": "Noch eine Nachricht schreiben",
         "msg_inbox": "Nachrichten",
+        "msg_texts_title": "Texte, die Bewohnerinnen auf der Nachrichten-Seite sehen",
+        "msg_texts_before": "Über dem Nachrichtenfeld",
+        "msg_texts_after": "Nach dem Senden",
         "msg_f_new": "Neu",
         "msg_f_todo": "To-do",
         "msg_f_read": "Gelesen",
@@ -1225,7 +1244,6 @@ FLOOR_TEXT = {
         "kd_back_floor": "← Zurück zu Etage {floor}",
         "kd_back_floors": "← Alle Etagen",
         "kd_plan_title": "Plan bearbeiten · Etage {floor}",
-        "kd_plan_intro": "Gib ein, wie viele Zimmer mitmachen, und dann die Zimmer in ihrer Reihenfolge (meist Zimmernummern, z. B. 503 oder 506a). Ab der Startwoche wiederholt sich der Plan in dieser Reihenfolge.",
         "kd_plan_count": "Anzahl der Zimmer",
         "kd_plan_names": "Zimmer in Reihenfolge",
         "kd_plan_room": "Zimmer {n}",
@@ -1245,7 +1263,6 @@ FLOOR_TEXT = {
         "kd_save_plan": "Plan speichern",
         "kd_back_edit": "Zurück",
         "kd_swap_title": "Einmal tauschen · Etage {floor}",
-        "kd_swap_intro": "Tippe die Tage an, die getauscht werden. Für einen Tausch wähle Tage von beiden Zimmern (z. B. deinen Montag und Anas Montag). Die Farben ändern sich nur an diesen Tagen.",
         "kd_swap_btn": "Diese Tage tauschen",
         "kd_cover_label": "Oder: Diese Tage übernimmt",
         "kd_cover_btn": "Übernehmen",

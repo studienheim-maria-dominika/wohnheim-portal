@@ -5,7 +5,7 @@ import time
 from datetime import date
 
 from .database import db
-from .layout import button, esc, fmt_date, fmt_money, form
+from .layout import button, esc, fmt_date, fmt_money, form, message_block
 
 
 LOG_UNDO_SECS = 30 * 60          # an expense entry can be deleted for 30 minutes after saving it
@@ -39,7 +39,7 @@ def purge_old_logs(mini_id):
             db.execute("DELETE FROM mini_logs WHERE id=?", (r["id"],))
 
 
-def tracker_html(mini, mini_id, t, summary=None):
+def tracker_html(mini, mini_id, t, summary=None, lang="de", can_edit=False, next_path="/"):
     """Shared budget & expense tracker (mini-activities and floors). Returns (tracker drawer, receipt lightbox)."""
     purge_old_logs(mini_id)
     mini = db.execute("SELECT * FROM mini_activities WHERE id=?", (mini_id,)).fetchone() or mini
@@ -265,7 +265,7 @@ def tracker_html(mini, mini_id, t, summary=None):
         f"{log_expense_drawer}"
         f'<div class="tracker-box">'
         f"<h3>{esc(t['tracker_logs_heading'])}</h3>"
-        f'<p class="edit-hint">{esc(t["tracker_logs_hint"])}</p>'
+        + message_block("tracker_logs_hint", lang, can_edit, next_path, "editable-msg edit-hint") +
         f"{logs_feed_html}"
         f"</div>"
         f"</div>"

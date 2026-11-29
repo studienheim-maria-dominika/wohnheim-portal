@@ -379,7 +379,8 @@ def mini_page(req, c):
         + "</div>")
     date_html = (f'<details class="mini-date-box"><summary>📅 <strong>{esc(when) if when else esc(t["ev_none"])}</strong> · '
                  f'<span class="kd-me-change">{esc(t["ev_change"] if when else t["ev_add"])}</span></summary>{date_form}'
-                 + (f'<p class="edit-hint">{esc(t["ev_autodelete_hint"])}</p>' if when else "") + "</details>")
+                 + (message_block("ev_autodelete_hint", lang, is_admin, path, "editable-msg edit-hint") if when else "")
+                 + "</details>")
     edit_html = (
         f'<details class="card-edit-drawer mini-edit"><summary>✏️ {esc(t["mini_edit_btn"])}</summary>'
         + form(
@@ -448,7 +449,7 @@ def mini_page(req, c):
         f"{add_note_drawer}"
     )
 
-    tracker_section, lightbox_modal = tracker_html(mini, mini_id, t)
+    tracker_section, lightbox_modal = tracker_html(mini, mini_id, t, lang=lang, can_edit=is_admin, next_path=f"{path}#tracker")
 
     mini_js = asset_script("photo.js")
     body = f"{top_bar}{mini_header}{notes_section}{tracker_section}{lightbox_modal}{mini_js}"

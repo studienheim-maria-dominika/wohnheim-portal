@@ -695,6 +695,42 @@ class T14_CashBook(unittest.TestCase):
 
 
 # --------------------------------------------------------------------------------------------------
+class T15_EditableTexts(unittest.TestCase):
+    """Explanation texts residents read can be changed by the admin (pencil), not by others."""
+
+    KEYS = {"msg_intro": "/nachricht", "msg_sent_text": "/nachricht?gesendet=1", "floors_intro": "/etagen",
+            "kd_my_room_hint": "/etagen/5", "install_lead": "/app"}
+
+    def test_admin_changes_texts_residents_see(self):
+        admin = Phone("leitung")
+        monday = date.today() - timedelta(days=date.today().weekday())   # "Mein Zimmer" shows once a floor has a plan
+        admin.post("/floor-plan", floor="5", names=["501", "502"], start=monday.isoformat(), first="0", action="save")
+        for key, path in self.KEYS.items():
+            word = "Geaendert-" + key
+            self.assertEqual(admin.post("/save-setting", key=key, en=word, de=word, next=path)[0], 303, key)
+            self.assertIn(word, Phone("residents").get(path)[2], key)
+
+    def test_others_cannot_change_them(self):
+        for role in ("residents", "dienstleiter"):
+            p = Phone(role)
+            if role == "dienstleiter":
+                p.unlock("activities")
+            for key in ("msg_intro", "kd_swap_intro", "tracker_logs_hint", "ev_autodelete_hint"):
+                self.assertEqual(p.post("/save-setting", key=key, en="x", de="x")[0], 403, (role, key))
+
+    def test_message_texts_are_edited_from_the_inbox(self):
+        page = Phone("leitung").get("/nachricht")[2]
+        self.assertIn('name="key" value="msg_intro"', page)
+        self.assertIn('name="key" value="msg_sent_text"', page)
+        self.assertNotIn('name="key" value="msg_intro"', Phone("residents").get("/nachricht")[2])
+
+    def test_bullets_stay_bullets(self):
+        Phone("leitung").post("/save-setting", key="msg_intro", en="Intro\n- one\n- two", de="Intro\n- eins\n- zwei")
+        page = Phone("residents").get("/nachricht")[2]
+        self.assertRegex(page, r'class="editable-msg msg-intro">.*?<ul><li>')
+
+
+# --------------------------------------------------------------------------------------------------
 class T13_WebHost(unittest.TestCase):
     """wsgi.py (used on PythonAnywhere) answers like the stand-alone server."""
 
