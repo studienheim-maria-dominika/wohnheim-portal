@@ -663,6 +663,8 @@ class Portal(BaseHTTPRequestHandler):
                     handler = news.slot_action
                 elif path == "/mini-date":
                     handler = activities.mini_date
+                elif path == "/mini-edit":
+                    handler = activities.mini_edit
                 elif path == "/mini-restore":
                     handler = activities.mini_restore
                 elif path == "/anon-send":

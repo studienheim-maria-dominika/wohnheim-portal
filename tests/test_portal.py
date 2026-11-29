@@ -461,6 +461,24 @@ class T08_ActivitiesAndBin(unittest.TestCase):
         self.assertEqual(Phone("leitung").post("/activity-restore", id=act)[0], 303)
         self.assertEqual(r.get(f"/mini/{mini}")[0], 200)
 
+    def test_everyone_edits_name_participants_and_photo(self):
+        r, act, mini = self.make_activity("Spieleabend")
+        page = r.get(f"/mini/{mini}")[2]
+        self.assertIn('action="/mini-edit"', page)
+        self.assertNotIn('action="/mini-edit"', r.get(f"/aktivitaeten/{act}")[2])   # not on the cards
+        self.assertEqual(r.post("/mini-edit", mini_id=mini, title="Spieleabend Neu", max_participants="8")[0], 303)
+        row = q("SELECT title, max_participants, image_v FROM mini_activities WHERE id=?", mini)[0]
+        self.assertEqual((row["title"], row["max_participants"], row["image_v"]), ("Spieleabend Neu", 8, 0))
+        self.assertEqual(r.post("/mini-edit", mini_id=mini, title="Spieleabend Neu", max_participants="8", image=JPEG)[0], 303)
+        self.assertEqual(q1("SELECT image_v FROM mini_activities WHERE id=?", mini), 1)
+        self.assertIn(f"/mini-foto/{mini}?v=1", r.get(f"/aktivitaeten/{act}")[2])
+        self.assertEqual(r.get(f"/mini-foto/{mini}?v=1")[0], 200)
+        bad = base64.b64encode(b"not a photo").decode()
+        self.assertEqual(r.post("/mini-edit", mini_id=mini, title="X", max_participants="8", image=bad)[0], 400)
+        self.assertEqual(r.post("/mini-edit", mini_id=mini, title="X", max_participants="0")[0], 400)
+        cash = q1("SELECT mini_id FROM floors WHERE id=5")   # a floor's cash box is not a mini-activity
+        self.assertEqual(r.post("/mini-edit", mini_id=cash, title="X", max_participants="5")[0], 400)
+
     def test_bin_is_emptied_after_one_day(self):
         r, act, mini = self.make_activity("Alt")
         c = Phone("leitung")

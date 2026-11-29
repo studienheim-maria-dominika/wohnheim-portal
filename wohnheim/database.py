@@ -152,7 +152,8 @@ with db:
         db.execute("ALTER TABLE announcements ADD COLUMN votes INTEGER NOT NULL DEFAULT 0")
     mini_cols = {r[1] for r in db.execute("PRAGMA table_info(mini_activities)")}
     for col, decl in (("event_date", "TEXT NOT NULL DEFAULT ''"), ("event_time", "TEXT NOT NULL DEFAULT ''"),
-                      ("deleted_at", "INTEGER NOT NULL DEFAULT 0"), ("keep", "INTEGER NOT NULL DEFAULT 0")):
+                      ("deleted_at", "INTEGER NOT NULL DEFAULT 0"), ("keep", "INTEGER NOT NULL DEFAULT 0"),
+                      ("image_v", "INTEGER NOT NULL DEFAULT 0")):   # image_v: changes with each new photo
         if col not in mini_cols:
             db.execute(f"ALTER TABLE mini_activities ADD COLUMN {col} {decl}")
     if "deleted_at" not in {r[1] for r in db.execute("PRAGMA table_info(activities)")}:

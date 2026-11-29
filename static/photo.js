@@ -526,6 +526,27 @@ if (miniForm) {
   });
 }
 
+// Edit a mini-activity (name, participants, optional new photo)
+const miniEditForm = document.getElementById("edit-mini-form");
+if (miniEditForm) {
+  const editPhoto = miniEditForm.querySelector('input[type="file"]');
+  const editImage = miniEditForm.querySelector('input[name="image"]');
+  const editSubmit = miniEditForm.querySelector('button[type="submit"], button:not([type])');
+  miniEditForm.addEventListener("submit", async event => {
+    if (!editPhoto || !editPhoto.files || !editPhoto.files.length) return;   // no new photo: send as it is
+    event.preventDefault();
+    const isDe = document.documentElement.lang === "de";
+    if (editSubmit) editSubmit.disabled = true;
+    try {
+      editImage.value = await compressImageFile(editPhoto.files[0]);
+      miniEditForm.submit();
+    } catch {
+      alert(isDe ? "Bitte wähle ein JPEG-, PNG- oder WebP-Foto unter 15 MB." : "Please choose a JPEG, PNG, or WebP photo under 15 MB.");
+      if (editSubmit) editSubmit.disabled = false;
+    }
+  });
+}
+
 // Big-Activity Photo Gallery Upload
 const galForm = document.getElementById("act-gallery-form");
 if (galForm) {

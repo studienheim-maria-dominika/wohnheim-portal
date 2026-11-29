@@ -71,6 +71,12 @@ def fmt_event(d_str, t_str, lang, today, t):
     return txt + (f" · {t_str}" if t_str else "")
 
 
+def mini_photo_url(m):
+    """Photo address with a version number: after a new photo, phones load it at once instead of a kept copy."""
+    v = m["image_v"] if "image_v" in m.keys() else 0
+    return f"/mini-foto/{m['id']}" + (f"?v={v}" if v else "")
+
+
 def parse_event(data):
     """Optional date (YYYY-MM-DD) and time (HH:MM) of a mini-activity; a time needs a date."""
     d = data.get("event_date", [""])[0].strip()
@@ -105,7 +111,7 @@ def mini_card_html(m, t, lang, today, category=None):
     cat_html = f'<p class="item-meta mini-cat">{esc(category)}</p>' if category else ""
     confirm_rm = esc(json.dumps(t["remove_mini_confirm"]))
     return (f'<article class="room-card act-card{" is-past" if past else ""}">'
-            f'<img src="/mini-foto/{m["id"]}" alt="{esc(m["title"])}" loading="lazy">'
+            f'<img src="{mini_photo_url(m)}" alt="{esc(m["title"])}" loading="lazy">'
             f'<div class="room-card-body">'
             f'<div class="act-card-text">{cat_html}<h3><a class="card-link" href="/mini/{m["id"]}">{esc(m["title"])}</a></h3>{date_html}</div>'
             f'<div class="act-card-actions">'
@@ -374,10 +380,25 @@ def mini_page(req, c):
     date_html = (f'<details class="mini-date-box"><summary>📅 <strong>{esc(when) if when else esc(t["ev_none"])}</strong> · '
                  f'<span class="kd-me-change">{esc(t["ev_change"] if when else t["ev_add"])}</span></summary>{date_form}'
                  + (f'<p class="edit-hint">{esc(t["ev_autodelete_hint"])}</p>' if when else "") + "</details>")
+    edit_html = (
+        f'<details class="card-edit-drawer mini-edit"><summary>✏️ {esc(t["mini_edit_btn"])}</summary>'
+        + form(
+            "mini-edit",
+            f'<input type="hidden" name="mini_id" value="{mini_id}">'
+            f'<label>{esc(t["mini_name_label"])}<input type="text" name="title" maxlength="100" value="{esc(title)}" required></label>'
+            f'<label>{esc(t["mini_max_label"])}<input type="number" name="max_participants" min="1" max="200" '
+            f'value="{mini["max_participants"]}" required></label>'
+            f'<label>{esc(t["mini_new_photo_label"])}<input type="file" accept="image/jpeg,image/png,image/webp"></label>'
+            '<input type="hidden" name="image">'
+            + button(t["save_changes"], "btn-sm"),
+            extra='id="edit-mini-form" class="edit-room-form"',
+        )
+        + "</details>"
+    )
     mini_header = (
         f'<div class="booking-room-header mini-hero">'
-        f'<img src="/mini-foto/{mini_id}" alt="{esc(title)}">'
-        f'<div><span class="mini-cap-badge">{esc(cap_lbl)}</span>{date_html}'
+        f'<img src="{mini_photo_url(mini)}" alt="{esc(title)}">'
+        f'<div><span class="mini-cap-badge">{esc(cap_lbl)}</span>{date_html}{edit_html}'
         f"{message_block('mini_notes_hint', lang, is_admin, path)}</div>"
         f"</div>"
     )
@@ -775,6 +796,30 @@ def mini_date(req, c):
     db.execute("UPDATE mini_activities SET event_date=?, event_time=?, keep=0 WHERE id=?", (ev_date, ev_time, m_id))
     dest = f"/mini/{m_id}"
     c.dest = dest
+    return True
+
+
+def mini_edit(req, c):
+    """Form: /mini-edit. Everyone can change the title, the number of participants and (optionally) the photo."""
+    data, val = c.data, c.val
+    m_id = int(val("mini_id"))
+    if not db.execute("SELECT 1 FROM mini_activities m JOIN activities a ON m.activity_id = a.id "
+                      "WHERE m.id=? AND m.deleted_at = 0 AND a.deleted_at = 0", (m_id,)).fetchone():
+        raise ValueError()
+    m_title = val("title", 100)
+    max_p = int(val("max_participants", 10))
+    if not 1 <= max_p <= 200:
+        raise ValueError("max_participants")
+    db.execute("UPDATE mini_activities SET title=?, max_participants=? WHERE id=?", (m_title, max_p, m_id))
+    raw = data.get("image", [""])[0].strip()
+    if raw:   # a new photo was chosen (shrunk on the phone)
+        if len(raw) > 2000000:
+            raise ValueError("photo_too_large")
+        photo = base64.b64decode(raw, validate=True)
+        if not photo.startswith(b"\xff\xd8\xff") or not photo.endswith(b"\xff\xd9"):
+            raise ValueError()
+        db.execute("UPDATE mini_activities SET image=?, image_v = image_v + 1 WHERE id=?", (photo, m_id))
+    c.dest = f"/mini/{m_id}"
     return True
 
 
