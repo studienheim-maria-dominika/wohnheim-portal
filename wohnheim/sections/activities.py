@@ -6,7 +6,7 @@ import secrets
 import time
 from datetime import date, timedelta
 
-from ..budget import tracker_dest, tracker_html
+from ..budget import LOG_UNDO_SECS, tracker_dest, tracker_html
 from ..database import db
 from ..layout import asset_script, button, esc, form, icon_control, message_block, parse_eur
 from ..posts import note_card, parse_note_photos, parse_poll, save_note_photos, toggle_upvote, upvoted_ids
@@ -754,6 +754,10 @@ def mini_log_delete(req, c):
     val = c.val
     lg_id = int(val("id"))
     m_id = int(val("mini_id"))
+    # Only during the first 30 minutes after saving (a mistake can be fixed); after that the entry stays.
+    row = db.execute("SELECT created_at FROM mini_logs WHERE id=? AND mini_id=?", (lg_id, m_id)).fetchone()
+    if not row or (row["created_at"] or 0) + LOG_UNDO_SECS < time.time():
+        return req.reply("", 403)
     db.execute("DELETE FROM mini_log_photos WHERE log_id=?", (lg_id,))
     db.execute("DELETE FROM mini_logs WHERE id=? AND mini_id=?", (lg_id, m_id))
     dest = tracker_dest(m_id)

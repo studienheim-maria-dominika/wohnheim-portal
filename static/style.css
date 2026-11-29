@@ -873,6 +873,7 @@ form[action="/remove-announcement"] button:not(.micro-action),
 form[action="/remove-activity"] button:not(.micro-action),
 form[action="/remove-note"] button,
 form[action="/delete-expense-log"] button,
+form[action="/mini-log-delete"] button,
 form[action="/revoke"] button {
   background: var(--paper);
   color: var(--danger-ink);
@@ -1600,6 +1601,7 @@ img {
 .tracker-log-date { color: var(--text-subtle); font-size: 0.74rem; font-weight: 500; }
 .tracker-log-person { margin-top: 0.1rem; font-size: 0.94rem; }
 .tracker-log-items { margin-top: 0.45rem; color: var(--text-muted); font-size: 0.86rem; }
+.tracker-log-delete { margin-top: 0.6rem; }
 .tracker-thumb-row { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 0.6rem; }
 .tracker-thumb-btn {
   display: inline-flex;

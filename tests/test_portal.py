@@ -585,6 +585,75 @@ class T12_Passwords(unittest.TestCase):
 
 
 # --------------------------------------------------------------------------------------------------
+class T14_CashBook(unittest.TestCase):
+    """Budget tracker: newest first, delete only within 30 minutes, removed after 1 year with the same balance."""
+
+    def setUp(self):
+        self.r = Phone("residents")
+        self.r.post("/add-activity", title="Kasse-Test", image=JPEG)
+        act = q1("SELECT id FROM activities WHERE title='Kasse-Test' ORDER BY id DESC")
+        self.r.post("/add-mini-activity", activity_id=act, title="Kasse-Test Mini", image=JPEG, max_participants="5")
+        self.mini = q1("SELECT id FROM mini_activities WHERE activity_id=? ORDER BY id DESC", act)
+
+    def add(self, day, person, took_out="0", put_back="0"):
+        status, location = self.r.post("/mini-log-add", mini_id=self.mini, log_date=day, person=person,
+                                       took_out=took_out, put_back=put_back)
+        self.assertEqual(status, 303)
+        return q1("SELECT id FROM mini_logs WHERE mini_id=? ORDER BY id DESC", self.mini), location
+
+    def page(self):
+        return self.r.get(f"/mini/{self.mini}")[2]
+
+    def balance(self):
+        return re.search(r'tracker-bal-amount">([^<]+)<', self.page()).group(1)
+
+    def test_newest_date_first_and_back_to_the_tracker(self):
+        _, location = self.add("01/01/2026", "Erste", took_out="1")
+        self.assertTrue(location.endswith(f"/mini/{self.mini}#tracker"))
+        self.add("15.11.2026", "Neueste", took_out="5")
+        self.add("2026-03-10", "Mitte", took_out="5")
+        page = self.page()
+        self.assertIn('id="tracker"', page)
+        self.assertLess(page.index("Neueste"), page.index("Mitte"))
+        self.assertLess(page.index("Mitte"), page.index("Erste</strong>"))
+
+    def test_delete_only_within_30_minutes(self):
+        fresh, _ = self.add("29/11/2026", "Frisch", took_out="3")
+        old, _ = self.add("29/11/2026", "Alt", took_out="4")
+        con = db()
+        with con:
+            con.execute("UPDATE mini_logs SET created_at = created_at - 31 * 60 WHERE id=?", (old,))
+        con.close()
+        page = self.page()
+        self.assertEqual(page.count('action="/mini-log-delete"'), 1)
+        self.assertEqual(self.r.post("/mini-log-delete", id=old, mini_id=self.mini)[0], 403)
+        self.assertEqual(q1("SELECT COUNT(*) FROM mini_logs WHERE id=?", old), 1)
+        self.assertEqual(self.r.post("/mini-log-delete", id=fresh, mini_id=self.mini)[0], 303)
+        self.assertEqual(q1("SELECT COUNT(*) FROM mini_logs WHERE id=?", fresh), 0)
+
+    def test_entries_older_than_a_year_go_but_the_balance_stays(self):
+        self.r.post("/mini-budget-settings", mini_id=self.mini, contribution="0", starting_balance="100")
+        old, _ = self.add("01/11/2025", "Uralt", took_out="30", put_back="5")
+        self.add("29/11/2026", "Jetzt", took_out="10")
+        before = self.balance()
+        con = db()
+        with con:
+            con.execute("UPDATE mini_logs SET created_at = created_at - 366 * 86400 WHERE id=?", (old,))
+        con.close()
+        page = self.page()
+        self.assertNotIn("Uralt", page)
+        self.assertIn("Jetzt", page)
+        self.assertEqual(q1("SELECT COUNT(*) FROM mini_logs WHERE id=?", old), 0)
+        self.assertEqual(self.balance(), before)
+        self.assertEqual(q1("SELECT starting_balance FROM mini_activities WHERE id=?", self.mini), 75)
+
+    def test_example_name_is_generic(self):
+        page = self.page()
+        self.assertIn("Alex", page)
+        self.assertNotIn("Nesila", page)
+
+
+# --------------------------------------------------------------------------------------------------
 class T13_WebHost(unittest.TestCase):
     """wsgi.py (used on PythonAnywhere) answers like the stand-alone server."""
 

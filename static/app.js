@@ -258,3 +258,26 @@ document.querySelectorAll(".slots").forEach(box => {
     }
   });
 });
+
+// ---- Cash book (budget tracker): stays open while you use it ----
+// Saving something reloads the page; this reopens the tracker if it was open, until the title is tapped to close it.
+(() => {
+  "use strict";
+  const box = document.querySelector("details.tracker-collapse");
+  if (!box) return;
+  let store = null;
+  try { store = window.localStorage; } catch (e) { store = null; }
+  if (!store) return;
+  const key = "portal-tracker-open:" + location.pathname;
+  try {
+    if (store.getItem(key) === "1") box.open = true;
+  } catch (e) { /* storage not available */ }
+  box.addEventListener("toggle", () => {
+    try {
+      if (box.open) store.setItem(key, "1"); else store.removeItem(key);
+    } catch (e) { /* storage not available */ }
+  });
+  if (box.open && location.hash && document.querySelector(location.hash)) {
+    document.querySelector(location.hash).scrollIntoView();
+  }
+})();
