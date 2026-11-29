@@ -2074,6 +2074,7 @@ footer a { color: inherit; text-decoration: underline; text-underline-offset: 0.
 .kd-pick label.kd-day:has(input:checked)::after { content: "✓"; position: absolute; right: 0.25rem; top: 0.15rem; font-size: 0.75rem; font-weight: 800; }
 .kd-pick label.kd-day:has(input:focus-visible) { outline: 2px solid var(--focus); outline-offset: 1px; }
 .kd-swap-actions { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 0.6rem 1rem; }
+.kd-swap-main { display: flex; flex-wrap: wrap; gap: 0.5rem; }
 .kd-cover { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 0.5rem; }
 .kd-cover label { min-width: 12rem; }
 .live-kd { --lc: var(--card-3); --lc-tint: var(--card-3-hover); --lc-strong: var(--card-3-strong); grid-column: 1 / -1; }

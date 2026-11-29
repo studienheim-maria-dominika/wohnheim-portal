@@ -596,11 +596,12 @@ def floors_page(req, c):
                     + form("floor-swap",
                            f'<input type="hidden" name="floor" value="{f}">'
                            + kd_pick_html(f, lang, t, today, start_month)
-                           + f'<div class="kd-swap-actions"><button type="submit" name="action" value="swap">{esc(t["kd_swap_btn"])}</button>'
+                           + f'<div class="kd-swap-actions"><div class="kd-swap-main">'
+                           f'<button type="submit" name="action" value="swap">{esc(t["kd_swap_btn"])}</button>'
+                           f'<button type="submit" name="action" value="offer" class="btn-secondary">{esc(t["kd_offer_btn"])}</button></div>'
                            f'<div class="kd-cover"><label>{esc(t["kd_cover_label"])}<select name="room">{opts}</select></label>'
                            f'<button type="submit" name="action" value="cover" class="btn-secondary">{esc(t["kd_cover_btn"])}</button></div></div>'
                            f'<div class="kd-offer-actions"><p class="edit-hint">{esc(t["kd_offer_hint"])}</p>'
-                           f'<button type="submit" name="action" value="offer" class="btn-secondary">{esc(t["kd_offer_btn"])}</button>'
                            f'<button type="submit" name="action" value="unoffer" class="btn-secondary">{esc(t["kd_unoffer_btn"])}</button></div>',
                            extra='class="kd-swap-form"')
                     + asset_script("floors.js"))
