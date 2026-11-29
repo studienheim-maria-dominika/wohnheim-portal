@@ -260,24 +260,26 @@ document.querySelectorAll(".slots").forEach(box => {
 });
 
 // ---- Cash book (budget tracker): stays open while you use it ----
-// Saving something reloads the page; this reopens the tracker if it was open, until the title is tapped to close it.
+// Saving something reloads the page; this reopens the tracker and the parts of it that were open
+// (contributions, settings, new expense), until their title is tapped to close them. Remembered per page.
 (() => {
   "use strict";
-  const box = document.querySelector("details.tracker-collapse");
-  if (!box) return;
+  const boxes = Array.from(document.querySelectorAll("details.tracker-collapse, details.tracker-collapse details[id]"));
+  if (!boxes.length) return;
   let store = null;
   try { store = window.localStorage; } catch (e) { store = null; }
   if (!store) return;
-  const key = "portal-tracker-open:" + location.pathname;
-  try {
-    if (store.getItem(key) === "1") box.open = true;
-  } catch (e) { /* storage not available */ }
-  box.addEventListener("toggle", () => {
+  boxes.forEach(box => {
+    const key = "portal-tracker-open:" + location.pathname + ":" + (box.id || "tracker");
     try {
-      if (box.open) store.setItem(key, "1"); else store.removeItem(key);
+      if (store.getItem(key) === "1") box.open = true;
     } catch (e) { /* storage not available */ }
+    box.addEventListener("toggle", () => {
+      try {
+        if (box.open) store.setItem(key, "1"); else store.removeItem(key);
+      } catch (e) { /* storage not available */ }
+    });
   });
-  if (box.open && location.hash && document.querySelector(location.hash)) {
-    document.querySelector(location.hash).scrollIntoView();
-  }
+  const target = location.hash && document.getElementById(location.hash.slice(1));
+  if (target && boxes[0].open) target.scrollIntoView();
 })();

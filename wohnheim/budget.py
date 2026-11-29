@@ -73,8 +73,7 @@ def tracker_html(mini, mini_id, t, summary=None):
         f'<div class="tracker-stat-val">{esc(fmt_money(contributions_total))}</div>'
         f'<div class="tracker-stat-sub">{esc(paid_sub)}</div></div>'
         f'<div><div class="tracker-stat-lbl">{esc(t["tracker_net_spent_lbl"])}</div>'
-        f'<div class="tracker-stat-val">{esc(fmt_money(net_spent))}</div>'
-        f'<div class="tracker-stat-sub">{esc(t["tracker_net_sub"])}</div></div>'
+        f'<div class="tracker-stat-val">{esc(fmt_money(net_spent))}</div></div>'
         f'<div><div class="tracker-stat-lbl">{esc(t["tracker_carry_lbl"])}</div>'
         f'<div class="tracker-stat-val">{esc(fmt_money(carry_over))}</div>'
         f'<div class="tracker-stat-sub">{esc(t["tracker_carry_sub"])}</div></div>'
@@ -84,7 +83,7 @@ def tracker_html(mini, mini_id, t, summary=None):
     rate_input_val = f"{rate:.2f}".replace(".", ",")
     carry_input_val = f"{carry_over:.2f}".replace(".", ",")
     settings_drawer = (
-        f'<details class="drawer-box">'
+        f'<details class="drawer-box" id="tracker-settings">'
         f"<summary>{esc(t['tracker_settings_drawer'])}</summary>"
         f'<div class="drawer-body">'
         + form(
@@ -148,7 +147,7 @@ def tracker_html(mini, mini_id, t, summary=None):
     datalist_opts = "".join(f'<option value="{esc(mem["name"])}"></option>' for mem in members)
 
     log_expense_drawer = (
-        f'<details class="drawer-box">'
+        f'<details class="drawer-box" id="tracker-log">'
         f"<summary>{esc(t['tracker_log_drawer'])}</summary>"
         f'<div class="drawer-body">'
         + form(
@@ -256,12 +255,13 @@ def tracker_html(mini, mini_id, t, summary=None):
         f'<div class="tracker-panel">'
         f"{balance_card}"
         f"{settings_drawer}"
-        f'<div class="tracker-box">'
-        f"<h3>{esc(t['tracker_members_heading'])}</h3>"
+        f'<details class="drawer-box" id="tracker-members">'
+        f"<summary>{esc(t['tracker_members_heading'])}</summary>"
+        f'<div class="drawer-body">'
         f"<p>{esc(t['tracker_members_hint'])}</p>"
         f"{members_grid_html}"
         f"{add_member_form}"
-        f"</div>"
+        f"</div></details>"
         f"{log_expense_drawer}"
         f'<div class="tracker-box">'
         f"<h3>{esc(t['tracker_logs_heading'])}</h3>"
