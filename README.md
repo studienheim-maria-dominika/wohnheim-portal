@@ -59,7 +59,7 @@ If the phone cannot connect: check the PC's network is set to "Private", turn of
 portal.py            starts the portal (the code itself is in wohnheim/)
 wsgi.py              connects the portal to a web host (PythonAnywhere)
 demo.sqlite3         all data (accounts, photos, bookings, notes)
-backups/             automatic copies of the database (made at start, newest 10 kept)
+backups/             automatic copies of the database (one a day, newest 3 kept)
 tests/               automatic checks (see "Checking changes" below)
 
 wohnheim/sections/   one file per area: its pages and its forms

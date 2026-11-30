@@ -62,7 +62,8 @@ Only if the data itself got damaged: copy `~/demo-before-update.sqlite3` back ov
 
 ### Backups
 
-- The portal copies its database into `claude-dorm-portal/backups/` automatically (at most every 6 hours, newest 10 kept).
+- The portal copies its database into `claude-dorm-portal/backups/` automatically (once a day, newest 3 kept, so about 3 days back).
+  Before that it shrinks the database file once a day, so space from deleted photos is given back.
 - Once a month, also download `demo.sqlite3` in **Files** and keep it somewhere outside PythonAnywhere.
 - **Restore:** upload a backup copy, rename it to `demo.sqlite3` (replacing the old one), then **Reload**.
   **Never replace `demo.sqlite3` otherwise**: that file holds all the live data.
@@ -135,8 +136,12 @@ Only needed if the portal has to be rebuilt (new account, other host). About 15 
 
 ## Limits of the free plan
 
-- About 512 MB of storage. Photos are shrunk on upload, and taken shelf items are deleted after 15 minutes,
-  so this lasts a long time. **Files** shows how much is used.
+- About 512 MB of storage. Photos are shrunk on upload, taken shelf items are deleted after 15 minutes, and the
+  database file is shrunk once a day, so this lasts a long time. Signed in as `leitung`, **Passwörter & Zugang** →
+  **Speicherplatz** shows how much the portal uses; from 70 % it opens by itself with a warning. Then delete photos
+  that are no longer needed (old activity galleries, guest room or announcement photos) or old PDFs.
+  **Files** shows the exact total of the whole account. On a bigger plan, set the environment variable
+  `PORTAL_DISK_LIMIT_MB` (e.g. `1024`) so the percentage stays right.
 - The address stays `….eu.pythonanywhere.com`. A custom address such as `wohnheim.donboscoschwestern.de`
   needs a paid plan (or other hosting) later.
 

@@ -1,9 +1,10 @@
 """The database (demo.sqlite3): tables, automatic upgrades, settings, usage numbers and backups."""
 import sqlite3
 import time
+import traceback
 from datetime import date, datetime
 
-from .config import BACKUPS, ROOT
+from .config import BACKUPS, DISK_LIMIT_MB, ROOT
 from .texts import DEFAULT_SETTINGS, DEFAULT_TAGS
 
 
@@ -301,17 +302,98 @@ def get_tags_map():
     return {r["key"]: (r["en"], r["de"]) for r in rows}
 
 
-def make_backup(keep=10, min_age_hours=6):
-    """Copy the database into backups/ at start-up (at most every few hours, newest 10 kept)."""
+BACKUP_KEEP = 3          # each backup is a full copy (photos included): few copies keep the disk free
+BACKUP_EVERY_HOURS = 24  # one copy a day, so the 3 copies still reach about 3 days back
+
+
+def make_backup(keep=BACKUP_KEEP, min_age_hours=BACKUP_EVERY_HOURS):
+    """Copy the database into backups/ (at most once a day, newest 3 kept)."""
     BACKUPS.mkdir(exist_ok=True)
     existing = sorted(BACKUPS.glob("demo-*.sqlite3"))
-    if existing and time.time() - existing[-1].stat().st_mtime < min_age_hours * 3600:
-        return
-    target = BACKUPS / datetime.now().strftime("demo-%Y%m%d-%H%M%S.sqlite3")
-    copy = sqlite3.connect(target)
-    try:
-        db.backup(copy)
-    finally:
-        copy.close()
+    if not existing or time.time() - existing[-1].stat().st_mtime >= min_age_hours * 3600:
+        target = BACKUPS / datetime.now().strftime("demo-%Y%m%d-%H%M%S.sqlite3")
+        copy = sqlite3.connect(target)
+        try:
+            db.backup(copy)
+        finally:
+            copy.close()
+    # Also removes the extra copies older versions kept (they kept 10), without waiting for the next backup.
     for old in sorted(BACKUPS.glob("demo-*.sqlite3"))[:-keep]:
         old.unlink()
+
+
+def compact(min_free_bytes=1_000_000):
+    """Give the space of deleted photos and entries back to the disk.
+    SQLite never makes its file smaller by itself: deleted data leaves empty space inside the file.
+    VACUUM rewrites the file without it. Only done when at least about 1 MB is free, so it is not repeated for nothing."""
+    if db.in_transaction:
+        return False
+    free = db.execute("PRAGMA freelist_count").fetchone()[0] * db.execute("PRAGMA page_size").fetchone()[0]
+    if free < min_free_bytes:
+        return False
+    db.execute("VACUUM")
+    return True
+
+
+_last_upkeep = 0.0
+_last_compact = 0.0
+
+
+def upkeep():
+    """Housekeeping, at most once an hour (call it with DB_LOCK held): once a day shrink the file,
+    then make the daily backup if it is due. Shrinking first keeps the backups small too.
+    A failure here (e.g. a full disk) is only printed: it must never stop the portal from answering."""
+    global _last_upkeep, _last_compact
+    now = time.time()
+    if now - _last_upkeep < 3600:
+        return
+    _last_upkeep = now
+    try:
+        if now - _last_compact >= 86400:
+            _last_compact = now
+            compact()
+        make_backup()
+    except Exception:
+        traceback.print_exc()
+
+
+def _file_size(path):
+    try:
+        return path.stat().st_size
+    except OSError:
+        return 0
+
+
+def _folder_size(folder, skip=()):
+    total = 0
+    for path in folder.rglob("*"):
+        if path.is_file() and not path.is_symlink() and not any(path == s or s in path.parents for s in skip):
+            total += _file_size(path)
+    return total
+
+
+# Tables and columns that hold photos and PDFs (for the "of which photos" line on the admin page).
+_BLOB_COLUMNS = (
+    ("items", "image"), ("items", "thumb"), ("rooms", "image"), ("activities", "image"),
+    ("activity_photos", "image"), ("mini_activities", "image"), ("mini_log_photos", "image"),
+    ("note_photos", "image"), ("note_photos", "thumb"), ("docs", "data"), ("documents", "data"),
+)
+
+
+def storage_numbers():
+    """Disk use in bytes: the database (and how much of it is photos/PDFs), the backups, everything else
+    in the portal folder (program files, .git), and the total compared with the web host's limit."""
+    db_file = ROOT / "demo.sqlite3"
+    database = sum(_file_size(ROOT / (db_file.name + extra)) for extra in ("", "-journal", "-wal"))
+    photos = 0
+    for table, column in _BLOB_COLUMNS:
+        try:
+            photos += db.execute(f"SELECT COALESCE(SUM(LENGTH({column})), 0) FROM {table}").fetchone()[0]
+        except sqlite3.Error:
+            pass
+    backup_files = sorted(BACKUPS.glob("demo-*.sqlite3")) if BACKUPS.exists() else []
+    backups = sum(_file_size(p) for p in backup_files)
+    other = _folder_size(ROOT, skip=(BACKUPS,) + tuple(ROOT / (db_file.name + e) for e in ("", "-journal", "-wal")))
+    total = database + backups + other
+    return {"database": database, "photos": min(photos, database), "backups": backups, "backup_count": len(backup_files),
+            "other": other, "total": total, "limit": DISK_LIMIT_MB * 1024 * 1024}

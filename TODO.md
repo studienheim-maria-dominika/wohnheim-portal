@@ -13,6 +13,11 @@ Ideas and agreed changes that are not built yet. Collected here so several can b
   Idea for later: private bikes with an owner PIN (owner confirms requests). Before building: ask Lissy how many
   bikes and prices between the flat rates (e.g. 3 weeks), and Kerstin whether private renting is okay.
 
+## Done (not live yet)
+
+- Storage: backups once a day with the newest 3 kept (was every 6 hours, 10 kept), the database file is shrunk
+  once a day so deleted photos free their space, and a "Speicherplatz" box on the admin page (warning from 70 %).
+
 ## Done (branch `reorganize`, not live yet)
 
 - Code split into one file per area (`wohnheim/`), automatic checks in `tests/`.

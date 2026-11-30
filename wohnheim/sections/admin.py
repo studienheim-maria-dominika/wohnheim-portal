@@ -2,7 +2,7 @@
 import re
 import secrets
 
-from ..database import db, USAGE_KINDS
+from ..database import db, storage_numbers, USAGE_KINDS
 from ..layout import button, esc, field, form, panel
 from ..security import (
     local_path,
@@ -35,6 +35,33 @@ def usage_html(t):
         for k in USAGE_KINDS)
     return (f'<p class="usage-hint">{esc(t["usage_hint"])}</p><div class="usage-scroll"><table class="usage-table">'
             f'<thead><tr><td></td>{head}</tr></thead><tbody>{rows}</tbody></table></div>')
+
+
+STORAGE_WARN_PCT = 70
+
+
+def _mb(n, lang):
+    text = f"{n / 1048576:.1f} MB" if n < 100 * 1048576 else f"{n / 1048576:.0f} MB"
+    return text.replace(".", ",") if lang == "de" else text
+
+
+def storage_html(t, lang):
+    """Admin box: how much of the web host's disk the portal uses, with a warning from 70 %."""
+    s = storage_numbers()
+    pct = min(100, round(100 * s["total"] / s["limit"])) if s["limit"] else 0
+    warn = pct >= STORAGE_WARN_PCT
+    rows = [(t["storage_database"], s["database"], ""), (t["storage_photos"], s["photos"], " storage-sub"),
+            (t["storage_backups"], s["backups"], ""), (t["storage_other"], s["other"], "")]
+    lines = "".join(f'<tr class="{cls.strip()}"><th scope="row">{esc(label)}</th><td>{_mb(n, lang)}</td></tr>'
+                    for label, n, cls in rows)
+    banner = f'<p class="msg-banner storage-warn">{esc(t["storage_warn"])}</p>' if warn else ""
+    body = (f'{banner}<p class="storage-used">{esc(t["storage_used"].format(used=_mb(s["total"], lang), limit=_mb(s["limit"], lang), pct=pct))}</p>'
+            f'<div class="storage-bar{" warn" if warn else ""}" role="img" aria-label="{pct} %"><span style="width:{pct}%"></span></div>'
+            f'<table class="usage-table storage-table"><tbody>{lines}</tbody></table>'
+            f'<p class="usage-hint">{esc(t["storage_hint"])}</p>')
+    # Folded away like "Nutzung", but opens by itself when the storage is getting full.
+    return (f'<details class="drawer-box storage-drawer"{" open" if warn else ""}><summary>{esc(t["storage_title"])} · {pct} %</summary>'
+            f'<div class="drawer-body">{body}</div></details>')
 
 
 def admin_page(req, c):
@@ -83,6 +110,7 @@ def admin_page(req, c):
         for k in SECTIONS)
     body += (f'<details class="drawer-box"><summary>{esc(t["sec_admin_title"])}</summary><div class="drawer-body">'
              f'<p class="edit-hint">{esc(t["sec_admin_hint"])}</p>{pin_rows}</div></details>')
+    body += storage_html(t, c.lang)
     # Usage numbers last and folded away: only the title shows until it is tapped.
     body += (f'<details class="drawer-box usage-drawer"><summary>{esc(t["usage_title"])}</summary>'
              f'<div class="drawer-body">{usage_html(t)}</div></details>')

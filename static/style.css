@@ -1874,6 +1874,14 @@ input:focus-visible, textarea:focus-visible, select:focus-visible { outline: non
 .usage-table th, .usage-table td { padding: 0.45rem 0.5rem; border-bottom: 1px solid var(--line); text-align: right; white-space: nowrap; }
 .usage-table th[scope="row"] { text-align: left; font-weight: 500; color: var(--text-muted); white-space: normal; }
 .usage-table thead th { color: var(--text-subtle); font-size: 0.75rem; font-weight: 600; }
+
+/* ---------- Admin: storage ---------- */
+.storage-used { margin: 0 0 0.5rem; font-weight: 600; font-variant-numeric: tabular-nums; }
+.storage-bar { height: 0.6rem; border-radius: 999px; background: var(--surface-1); overflow: hidden; margin-bottom: 0.75rem; }
+.storage-bar > span { display: block; height: 100%; min-width: 2px; border-radius: inherit; background: var(--accent); }
+.storage-bar.warn > span { background: var(--danger); }
+.storage-table tr.storage-sub th { padding-left: 1.25rem; font-size: 0.8rem; }
+.storage-table tr.storage-sub td { color: var(--text-muted); font-size: 0.8rem; }
 .usage-table tbody tr:last-child > * { border-bottom: 0; }
 footer a { color: inherit; text-decoration: underline; text-underline-offset: 0.2em; }
 
