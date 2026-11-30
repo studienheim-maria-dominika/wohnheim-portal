@@ -17,7 +17,7 @@ from urllib.parse import parse_qs, quote, unquote, urlparse
 from . import config, startup
 from .budget import floor_of_mini
 from .config import CSP, DB_LOCK, STATIC, STATIC_ALIASES, STATIC_TYPES
-from .database import count_usage, db, make_backup, PLACEHOLDER_ROOM_SVG, USAGE_ACTIONS
+from .database import count_usage, db, PLACEHOLDER_ROOM_SVG, upkeep, USAGE_ACTIONS
 from .layout import (
     asset_script,
     button,
@@ -145,6 +145,7 @@ class Portal(BaseHTTPRequestHandler):
             if parsed.path.startswith("/static/") or parsed.path in STATIC_ALIASES:
                 return self.serve_static(parsed)
             with DB_LOCK:
+                upkeep()   # at most once an hour: daily shrink of the database file and daily backup
                 self._get()
         except (BrokenPipeError, ConnectionResetError, socket.timeout):
             pass
@@ -165,6 +166,7 @@ class Portal(BaseHTTPRequestHandler):
                 return self.reply(TEXT[self.lang()]["photo_too_large"], 413)
             self._raw_body = self.rfile.read(size)
             with DB_LOCK:
+                upkeep()
                 self._post()
         except (BrokenPipeError, ConnectionResetError, socket.timeout):
             pass
@@ -763,10 +765,8 @@ def main():
     config.TRUST_PROXY = config.TRUST_PROXY or args.trust_proxy
     config.EXTRA_HOSTS.update(h.lower() for h in args.allow_host)
     config.ORIGIN = "http://127.0.0.1:%d" % config.PORT
-    try:
-        make_backup()
-    except Exception as exc:  # a failed backup must never stop the portal from starting
-        print("Backup skipped:", exc, flush=True)
+    with DB_LOCK:
+        upkeep()   # shrink + backup at start (a failure is only printed, the portal still starts)
     server = ThreadingHTTPServer((config.BIND, config.PORT), Portal)
     server.daemon_threads = True
     print("Portal running:  ", config.ORIGIN, flush=True)

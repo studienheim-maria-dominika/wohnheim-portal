@@ -8,8 +8,6 @@ import http.client
 import io
 import os
 import sys
-import threading
-import time
 import traceback
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -20,31 +18,14 @@ if HERE not in sys.path:
 os.environ.setdefault("PORTAL_SECURE_COOKIES", "1")
 os.environ.setdefault("PORTAL_TRUST_PROXY", "1")
 
-from wohnheim import config, database, server  # noqa: E402  (creates/upgrades the database on first import)
+from wohnheim import config, server  # noqa: E402  (creates/upgrades the database on first import)
 
 # The host only forwards requests for this site's own address, so the host-name check of the
 # stand-alone server is not needed here. The Origin check that protects forms stays active.
 config.CHECK_HOST_NAMES = False
 
 MAX_BODY = 12_000_000
-_backup_lock = threading.Lock()
-_last_backup_try = 0.0
-
-
-def _maybe_backup():
-    """Copy the database into backups/ now and then (database.make_backup keeps the newest 10)."""
-    global _last_backup_try
-    if time.time() - _last_backup_try < 3600:
-        return
-    with _backup_lock:
-        if time.time() - _last_backup_try < 3600:
-            return
-        _last_backup_try = time.time()
-        try:
-            with config.DB_LOCK:
-                database.make_backup()
-        except Exception:
-            traceback.print_exc()
+# Backups and shrinking the database file happen inside the request handling (database.upkeep), at most once an hour.
 
 
 class _Request(server.Portal):
@@ -83,7 +64,6 @@ class _Request(server.Portal):
 
 
 def application(environ, start_response):
-    _maybe_backup()
     req = _Request(environ)
     try:
         if req.command == "POST":

@@ -27,6 +27,11 @@ STATIC = ROOT / "static"
 BACKUPS = ROOT / "backups"
 
 
+# Disk space of the web host (PythonAnywhere free plan: 512 MB), shown on the admin page.
+# Change with the PORTAL_DISK_LIMIT_MB environment variable after moving to a bigger plan.
+DISK_LIMIT_MB = int(os.environ.get("PORTAL_DISK_LIMIT_MB", "512"))
+
+
 BEDDING_FEE = 10
 
 

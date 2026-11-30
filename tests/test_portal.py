@@ -731,6 +731,70 @@ class T15_EditableTexts(unittest.TestCase):
 
 
 # --------------------------------------------------------------------------------------------------
+def run_in_app(code, **env):
+    """Run a few lines of Python inside the test copy of the portal (same folder, same database)."""
+    out = subprocess.run([sys.executable, "-c", code], cwd=Path(_tmp) / "app", env=dict(os.environ, **env),
+                         capture_output=True, text=True, encoding="utf-8", timeout=60)
+    if out.returncode:
+        raise AssertionError(out.stdout + out.stderr)
+    return out.stdout
+
+
+class T16_Storage(unittest.TestCase):
+    """Fewer backups, the database file shrinks after deletions, and the admin page shows the disk use."""
+
+    def test_admin_sees_storage_box(self):
+        status, _, page_html = Phone("leitung").get("/admin")
+        self.assertEqual(status, 200)
+        self.assertIn("Speicherplatz", page_html)
+        self.assertIn("von 512 MB belegt", page_html)
+        self.assertIn("Sicherungen (", page_html)
+
+    def test_others_do_not_see_it(self):
+        self.assertNotIn("Speicherplatz", Phone("dienstleiter").get("/")[2])
+        self.assertNotIn("Speicherplatz", Phone("residents").get("/admin")[2] or "")
+
+    def test_warning_when_almost_full(self):
+        out = run_in_app(
+            "from wohnheim.sections.admin import storage_html\n"
+            "from wohnheim.texts import TEXT\n"
+            "print(storage_html(TEXT['de'], 'de'))", PORTAL_DISK_LIMIT_MB="1")
+        self.assertIn("storage-warn", out)
+        self.assertIn("<details class=\"drawer-box storage-drawer\" open>", out)
+        out = run_in_app(
+            "from wohnheim.sections.admin import storage_html\n"
+            "from wohnheim.texts import TEXT\n"
+            "print(storage_html(TEXT['de'], 'de'))", PORTAL_DISK_LIMIT_MB="100000")
+        self.assertNotIn("storage-warn", out)
+
+    def test_only_three_backups_are_kept(self):
+        backups = Path(_tmp) / "app" / "backups"
+        self.assertGreaterEqual(len(list(backups.glob("demo-*.sqlite3"))), 1)   # made at start
+        for i in range(6):   # copies left over from older versions, which kept 10
+            (backups / f"demo-2020010{i}-000000.sqlite3").write_bytes(b"old")
+        run_in_app("from wohnheim.database import make_backup\nmake_backup()")
+        left = sorted(p.name for p in backups.glob("demo-*.sqlite3"))
+        self.assertEqual(len(left), 3)
+        self.assertFalse(any(name.startswith("demo-2020") for name in left[-1:]))   # the newest real one stays
+
+    def test_deleted_photos_give_their_space_back(self):
+        size = run_in_app(
+            "import os\n"
+            "from wohnheim.database import db, compact\n"
+            "f = 'demo.sqlite3'\n"
+            "with db:\n"
+            "    db.execute('CREATE TABLE IF NOT EXISTS test_space (b BLOB)')\n"
+            "    db.execute('INSERT INTO test_space VALUES (?)', (os.urandom(3_000_000),))\n"
+            "full = os.path.getsize(f)\n"
+            "with db:\n"
+            "    db.execute('DROP TABLE test_space')\n"
+            "print(os.path.getsize(f) >= full, compact(), compact(), full - os.path.getsize(f))")
+        same_after_delete, shrunk, again, freed = size.split()
+        self.assertEqual((same_after_delete, shrunk, again), ("True", "True", "False"))
+        self.assertGreater(int(freed), 2_500_000)
+
+
+# --------------------------------------------------------------------------------------------------
 class T13_WebHost(unittest.TestCase):
     """wsgi.py (used on PythonAnywhere) answers like the stand-alone server."""
 
